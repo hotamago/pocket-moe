@@ -200,6 +200,21 @@ class DownloadPlan(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("12.8", r.stderr)
 
+    def test_docker_deps(self):
+        r = self.plan("--os", "linux", "--cuda-version", "13.2", "--bin-only", "--docker")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("downloads/libgomp1_14.2.0-19_amd64.deb", self.fetched(r))
+        self.assertIn("fetch https://deb.debian.org/debian/pool/main/g/gcc-14/libgomp1_14.2.0-19_amd64.deb", r.stdout)
+        dockerfile = open(os.path.join(ROOT, "docker", "Dockerfile"), encoding="utf-8").read()
+        deb = [row for row in DataTables.rows(None, "llama-assets.tsv") if row[0] == "docker"][0]
+        self.assertIn(f"LIBGOMP1_DEB={os.path.basename(deb[2])}", dockerfile)
+        self.assertIn(f"LIBGOMP1_SHA256={deb[4]}", dockerfile)
+
+    def test_models_only_needs_no_gpu(self):
+        r = self.plan("--models-only", "--os", "linux", cfg="LLAMA_BACKEND=auto\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("github.com", r.stdout)
+
     def test_models_follow_config(self):
         r = self.plan("--models-only", "--quant", "Q8_0")
         self.assertEqual(self.fetched(r), [
@@ -237,7 +252,7 @@ class DataTables(unittest.TestCase):
     def test_assets_table(self):
         seen = set()
         for os_name, backend, file, size, sha in self.rows("llama-assets.tsv"):
-            self.assertIn(os_name, ("linux", "windows"))
+            self.assertIn(os_name, ("linux", "windows", "docker"))
             self.assertRegex(sha, r"^[0-9a-f]{64}$")
             self.assertTrue(size.isdigit())
             if file.startswith("llama-"):
