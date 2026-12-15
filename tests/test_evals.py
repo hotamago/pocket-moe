@@ -90,6 +90,18 @@ class TestScoreText(unittest.TestCase):
         self.assertTrue(r["correct"])
         self.assertFalse(r["ok"])
 
+    def test_long_vi_number_grouping(self):
+        rec = {"id": "long_vi/1", "answers": ["K53-4315", "Hoàng Thị Quân", "1860"],
+               "content": "1. K53-4315.\n2. bà Hoàng Thị Quân.\n3. 1.860 tấm."}
+        self.assertEqual(evals.score_item("long_vi", rec, {}, Args())["found"], 3)
+        for txt in ("1,860", "1 860", "1\u202f860", "1860"):
+            self.assertEqual(evals.ungroup_digits(txt), "1860")
+        self.assertEqual(evals.ungroup_digits("K53-4315"), "K53-4315")
+        self.assertEqual(evals.ungroup_digits("3.14 và 0.5"), "3.14 và 0.5")
+        self.assertEqual(evals.ungroup_digits("12.3456"), "12.3456")
+        rec["content"] = "3. 18.60 tấm"
+        self.assertEqual(evals.score_item("long_vi", rec, {}, Args())["found"], 0)
+
     def test_long_doc(self):
         a = evals.long_doc(7, 300)
         b = evals.long_doc(7, 300)

@@ -745,6 +745,11 @@ def extract_code(text):
     return m.group(1) if m else None
 
 
+def ungroup_digits(text):
+    """Bỏ dấu ngăn hàng nghìn ("1.860", "1,860", "1 860" -> "1860"): tiếng Việt hay viết số kiểu "1.860 tấm"."""
+    return re.sub(r"(?<=\d)[.,\u00a0\u202f ](?=\d{3}(?!\d))", "", text)
+
+
 def tokens_equal(out, expected):
     return out.split() == expected.split()
 
@@ -899,8 +904,8 @@ def score_item(suite, rec, it, args):
                    calls=[c["name"] for c in rec.get("calls") or []])
         return out
     if suite == "long_vi":
-        norm = content.lower()
-        found = [a.lower() in norm for a in rec["answers"]]
+        norm = ungroup_digits(content.lower())
+        found = [ungroup_digits(a.lower()) in norm for a in rec["answers"]]
         out.update(found=sum(found), of=len(found), vi=is_vietnamese(content), ok=all(found),
                    prompt_tokens=(rec.get("usage") or {}).get("prompt_tokens"))
         return out
