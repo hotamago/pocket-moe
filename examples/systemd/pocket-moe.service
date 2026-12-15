@@ -1,7 +1,7 @@
 # Chạy như service systemd (Linux). Sửa User và đường dẫn, rồi:
-#   sudo cp examples/systemd/qwen4.service /etc/systemd/system/
-#   sudo systemctl daemon-reload && sudo systemctl enable --now qwen4
-#   journalctl -u qwen4 -f
+#   sudo cp examples/systemd/pocket-moe.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now pocket-moe
+#   journalctl -u pocket-moe -f
 [Unit]
 Description=Qwen4-35B-A3B llama-server
 After=network-online.target
@@ -10,7 +10,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=llm
-WorkingDirectory=/opt/qwen4-35b-a3b-lowvram
+WorkingDirectory=/opt/pocket-moe
 ExecStart=/usr/bin/env bash scripts/run.sh
 Restart=on-failure
 RestartSec=10

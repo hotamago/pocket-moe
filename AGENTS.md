@@ -1,37 +1,48 @@
-# Hướng dẫn cho agent triển khai
+# Hướng dẫn cho agent triển khai pocket-moe
 
 Tài liệu này dành cho agent (và người) dựng repo này trên một máy mới. Mục tiêu: chạy
 `Qwen4-35B-A3B-Uncensored` (MoE 35B, ~3B tham số hoạt động mỗi token) bằng llama.cpp với tốc độ
 cao nhất mà máy cho phép, không làm treo máy vì hết RAM hay tràn VRAM.
 
-Mọi con số dưới đây đo thật trên **RTX 4070 SUPER 12 GB, i5-14600K (14 nhân / 20 luồng),
-32 GB DDR5-4800 hai kênh, NVMe PCIe 4, Windows 11** với các app desktop chiếm ~0,8 GB VRAM,
-ngày 15/12/2026. Máy khác phải đo lại bằng `tools/bench.py` trước khi hứa hẹn tốc độ.
+Số đo có trên hai máy, cùng ngày 15/12/2026:
+
+- **Máy tham chiếu (Windows)**: RTX 4070 SUPER 12 GB qua PCIe 4 x16, i5-14600K (14 nhân / 20 luồng),
+  32 GB DDR5-4800 hai kênh, NVMe PCIe 4, Windows 11, app desktop chiếm ~0,8 GB VRAM.
+- **Máy chủ Linux**: RTX 3080 12 GB nhưng card cắm khe của chipset nên chỉ chạy **PCIe Gen3 x4**,
+  i9-11900K (8 nhân / 16 luồng), 91 GB DDR4-2133, NVMe, Ubuntu 26.04, driver 595 (CUDA 13.2), không màn hình,
+  chạy bằng Docker. Mục "Máy chủ Linux" bên dưới.
+
+Hai máy cho cấu hình tốt nhất **khác hẳn nhau** vì băng thông PCIe. Máy khác phải đo lại bằng `tools/bench.py`
+trước khi hứa hẹn tốc độ.
 
 ## Trạng thái kiểm thử
 
 | Phần | Windows 11 + CUDA 13.5 | Linux |
 |---|---|---|
-| `scripts/download.sh` tải, kiểm SHA-256 | hàm tải đã chạy thật ở bản trước (cùng logic); bản hiện tại chỉ kiểm `--dry-run` bằng test | chỉ kiểm `--dry-run` bằng test |
-| Giải nén bản build vào `bin/` (`install_bin`) | **chưa chạy** (bin/ trên máy tham chiếu được giải nén tay) | **chưa chạy**: gói `.tar.gz` có một thư mục gốc `llama-b13269/` chứa file và symlink `.so`; gói cudart có thư mục gốc chứa `libcudart.so.13`, `libcublas*.so.13` |
-| `scripts/run.ps1` / `scripts/run.sh` dựng lệnh | test so khớp hai bản | test bash |
-| Chạy server thật, omp, ảnh | đã chạy thật với đúng lệnh mà `run.ps1 -PrintCmd` in ra; bản `run.ps1` mới chưa tự khởi động lần nào | **chưa chạy** |
-| `tools/bench.py` | các phép đo trong tài liệu này dùng bản tiền thân của nó | **chưa chạy** |
+| `scripts/download.sh` tải, kiểm SHA-256 | hàm tải đã chạy thật ở bản trước (cùng logic); bản hiện tại chỉ kiểm `--dry-run` bằng test | **đã chạy** (Ubuntu 26.04): curl cho bản build, kiểm lại SHA-256 model tải bằng aria2c, `--docker` |
+| Giải nén bản build vào `bin/` (`install_bin`) | **chưa chạy** (bin/ trên máy tham chiếu được giải nén tay) | **đã chạy** với `cuda-12.8` |
+| `scripts/run.ps1` / `scripts/run.sh` dựng lệnh | test so khớp hai bản | test bash; `run.sh` chạy thật trong Docker |
+| Chạy server thật, omp, ảnh | đã chạy thật với đúng lệnh mà `run.ps1 -PrintCmd` in ra; bản `run.ps1` mới chưa tự khởi động lần nào | **đã chạy** bằng Docker Compose, omp gọi qua mạng |
+| Docker Compose (`compose.yaml`) | không áp dụng | **đã chạy**: dựng image không mạng, healthcheck, tự chạy lại khi tiến trình chết |
+| `tools/bench.py` | các phép đo trong tài liệu này dùng bản tiền thân của nó | **đã chạy** (mục "Máy chủ Linux") |
+| `tools/evals.py` | chưa chạy | **đã chạy** (mục "KV cache q4_0 hay q8_0") |
 
-Trên Linux, agent tự chạy, tự sửa, rồi cập nhật bảng này. Các điểm cần để ý: `LD_LIBRARY_PATH`
-(run.sh đã thêm `bin/`), quyền thực thi sau giải nén, `wait -n` cần bash >= 4.3, `curl` và `sha256sum` phải có.
+Các điểm cần để ý trên Linux: `LD_LIBRARY_PATH` (run.sh đã thêm `bin/`), `wait -n` cần bash >= 4.3,
+`curl` và `sha256sum` phải có (image Docker không cần curl).
 
 ## Bố cục repo
 
 | Đường dẫn | Vai trò |
 |---|---|
 | `config.example.env` | mọi khoá cấu hình kèm giải thích; là giá trị mặc định. Chép thành `config.env` (gitignore) để sửa |
-| `scripts/download.sh` | tải llama.cpp `b13269` + model theo config, kiểm SHA-256, cài vào `bin/` |
+| `scripts/download.sh` | tải llama.cpp `b13269` + model theo config, kiểm SHA-256, cài vào `bin/`; `--docker` thêm gói cho image; có `aria2c` thì tải song song |
 | `scripts/models.tsv`, `scripts/llama-assets.tsv` | danh sách file, kích thước, SHA-256 (nguồn duy nhất cho mọi script) |
 | `scripts/run.sh` / `scripts/run.ps1` | chạy llama-server (+ proxy). Hai bản phải dựng lệnh giống hệt nhau |
 | `scripts/common.sh` | hàm đọc config dùng chung cho bash |
 | `scripts/omp_vision_proxy.py` | proxy sửa lỗi omp gửi ảnh qua Responses API, chuyển SSE không đệm |
-| `tools/bench.py` | đo một cấu hình, có ngắt an toàn khi RAM xuống thấp |
+| `compose.yaml`, `docker/` | chạy như dịch vụ: image dựng không cần mạng, chạy `scripts/run.sh` với `config.env` gắn vào, healthcheck + autoheal |
+| `tools/bench.py` | đo tốc độ / bộ nhớ một cấu hình, có ngắt an toàn khi RAM xuống thấp |
+| `tools/evals.py` | đo chất lượng qua API (MMLU-Pro, HumanEval+, MBPP+, ca agent gọi tool / sửa file, Codeforces, Global-MMLU tiếng Việt, ngữ cảnh dài tiếng Việt), so hai cấu hình theo cặp câu |
 | `tools/gguf_sizes.py` | đọc header GGUF: dung lượng theo nhóm, expert mỗi tầng |
 | `tests/` | `python3 -m unittest discover -s tests` (không cần GPU / model / mạng) |
 
@@ -65,7 +76,10 @@ Chạy `python3 tools/gguf_sizes.py <shard 1>` cho quant khác.
 ## Chọn cấu hình cho máy mới
 
 1. **Đo phần cứng**: `nvidia-smi` (VRAM tổng, VRAM đang bị app khác dùng, "CUDA UMD Version"),
-   `free -g`, `nproc`, `df -h` (model IQ3_S cần ~32 GB đĩa, xem `scripts/models.tsv` cho quant khác).
+   `free -g`, `nproc`, `df -h` (model IQ3_S cần ~32 GB đĩa, xem `scripts/models.tsv` cho quant khác), và
+   **đường PCIe của card** khi đang tải nặng:
+   `nvidia-smi --query-gpu=pcie.link.gen.current,pcie.link.width.current --format=csv`
+   (lúc rảnh card hạ Gen để tiết kiệm điện; độ rộng x4 / x8 thì xem `lspci -vv` dòng `LnkSta: ... (downgraded)`).
 2. **Chọn quant**:
    - VRAM + RAM trống tổng cộng phải chứa được shard 1 + ~4 GB dư. Shard 2 nằm trên đĩa.
    - Theo đánh giá của AtomicChat trên model card: IQ3_S v6 được 267/300, IQ4_XS được 259/300.
@@ -75,11 +89,17 @@ Chạy `python3 tools/gguf_sizes.py <shard 1>` cho quant khác.
    toàn máy (gồm ~0,8 GB của desktop) với `CPU_MOE_LAYERS=35`, `MOE_CACHE_MIB=1800`. Từ đó:
    - mỗi tầng chuyển sang RAM nhả 356-416 MiB VRAM, tốn thêm chừng đó RAM (pinned);
    - tắt MTP (`MTP_N_MAX=0`) nhả ~1,3 GB VRAM (đo: 11 508 so với 10 178 MiB);
-   - `MMPROJ_OFFLOAD=0` nhả cỡ dung lượng file mmproj (~0,85 GiB, chưa đo), ảnh chậm hơn;
+   - `MMPROJ_OFFLOAD=0` nhả cỡ dung lượng file mmproj (~0,85 GiB, máy chủ Linux đo được đủ chỗ cho 2 tầng), ảnh chậm hơn;
+   - `KV_TYPE=q4_0` thay `q8_0` nhả ~850 MiB ở ctx 131072 (máy chủ Linux), ~1/2 mức đó ở 64K;
    - để chừa ≥ 300 MiB VRAM trên máy không có màn hình, ≥ 600 MiB trên máy desktop Windows.
-4. **Ưu tiên cache hơn đặt tĩnh**: cùng một lượng VRAM, `--moe-cache-mib` nhanh hơn hẳn so với để thêm tầng
-   expert cố định trên GPU, vì cache giữ các expert hay được chọn của **mọi** tầng ở RAM. Hướng đúng là đẩy
-   thêm tầng sang RAM và dồn VRAM cho cache, miễn RAM còn đủ.
+4. **Cache hay đặt tĩnh: tuỳ băng thông PCIe.** Với cache (`--moe-cache-mib`), expert trượt cache được GPU đọc
+   từ RAM qua PCIe; không cache thì CPU tự tính expert của các tầng ở RAM.
+   - PCIe 4 x16 (máy tham chiếu): cache nhanh hơn hẳn đặt tĩnh cùng lượng VRAM, vì nó giữ các expert hay được
+     chọn của **mọi** tầng ở RAM. Hướng đúng là đẩy thêm tầng sang RAM và dồn VRAM cho cache, miễn RAM còn đủ.
+   - PCIe Gen3 x4 (máy chủ Linux): ngược lại, cache chỉ được ~25 tok/s, không cache và đặt tĩnh nhiều tầng nhất
+     có thể được ~47 tok/s; `--moe-cache-cpu-share` không cứu được. Đặt `MOE_CACHE_MIB=0`, giảm `CPU_MOE_LAYERS`
+     tới khi VRAM còn chừa ~400 MiB lúc prefill prompt dài.
+   - Không chắc thì đo cả hai bằng `tools/bench.py`.
 5. **Giữ RAM trống ≥ 4 GB** lúc chạy. Ước tính RAM của server ≈ số tầng ở RAM × ~380 MiB + 1-2 GB.
 6. **Đo** từng ứng viên, giữ server thật đã tắt nếu không đủ bộ nhớ cho hai bản:
    ```bash
@@ -114,6 +134,82 @@ Chạy `python3 tools/gguf_sizes.py <shard 1>` cho quant khác.
   nhờ cache tiền tố. Ảnh 1080p qua omp ~6 giây.
 - Tỉ lệ nhận token MTP ~42-68% tuỳ loại prompt; MTP 1 nhanh hơn hoặc bằng MTP 2 trên máy này.
 
+## Máy chủ Linux: RTX 3080 12 GB qua PCIe Gen3 x4
+
+Ubuntu 26.04, driver 595 (CUDA 13.2, nên dùng bản build `cuda-12.8`), i9-11900K, 91 GB DDR4-2133, không màn hình,
+chạy bằng Docker. Card cắm khe PCIe của chipset: `LnkSta: Speed 8GT/s, Width x4 (downgraded)`. Cắm lại vào khe
+x16 nối thẳng CPU nhiều khả năng đổi hẳn kết quả dưới đây (chưa thử).
+
+IQ3_S, ctx 131072, KV q8_0, MTP 1, mmproj trên GPU, 4 prompt × 500 token, `cache_prompt=false`:
+
+| Tầng ở RAM | Cache GPU | Khác | tok/s | Prefill 29,5K token | VRAM đỉnh |
+|---|---|---|---|---|---|
+| 35 | 1800 MiB | | 24,9 | 211 tok/s | 11 684 MiB |
+| 35 | 1800 MiB | cpu-share 1 / 0,5 | 25,4 / 25,8 | | 11 640 MiB |
+| 30 | 0 | | 47,5 | 219 tok/s | 11 786 MiB |
+| 32 | 0 | | 44,0 | | 11 024 MiB |
+| 29 | 0 | KV q4_0 | 47,0 | | 11 292 MiB |
+| 28 | 0 | mmproj trên CPU | 47,8 | | 11 338 MiB |
+| 27 | 0 | MTP tắt | 46,3 | | 11 348 MiB |
+| 31 | 0 | `-ub 2048` | 45,4 | hết VRAM khi prefill | |
+| **33** | **0** | **`-ub 2048`** | **43,1** | **596 tok/s** | **11 562 MiB** |
+| 32 / 35 | 0 | `-ub 4096 -b 4096` | | hết VRAM | |
+
+Đọc bảng:
+
+- **Cache expert không hợp PCIe x4**: GPU phải đọc expert trượt cache qua đường hẹp, llama-server chỉ dùng ~1 nhân
+  CPU, GPU báo bận 96 % mà chỉ ~25 tok/s. Không cache thì CPU tự tính expert ở RAM (8 luồng) và nhanh gần gấp đôi.
+- **Prefill bị PCIe giới hạn**: mỗi ubatch, expert của các tầng ở RAM được chép lên GPU để tính (~10,7 GB với
+  30 tầng). Ubatch 2048 chép ít lần hơn: prefill nhanh 2,7 lần, đổi lại phải đẩy thêm 3 tầng sang RAM cho bộ đệm
+  tính toán (sinh chữ chậm ~4 tok/s). Với agent (prompt hệ thống ~10K token, mỗi lượt thêm vài nghìn token kết quả
+  tool) prefill quan trọng hơn.
+- Sinh chữ sau prompt 29,5K token vẫn giữ tốc độ (47,7 tok/s với 30 tầng, 43,4 với 33 tầng ub 2048; số này
+  dao động theo tỉ lệ MTP đoán trúng, xem mục "KV cache q4_0 hay q8_0").
+- Mỗi tầng expert đưa lên GPU thêm ~1,4 tok/s. MTP 1 đáng ~3 tầng.
+- **Song song không tăng tổng tốc độ**: 4 request cùng lúc mỗi request ~12 tok/s, tổng ~48 tok/s, bằng 1 request.
+  CPU tính expert bị giới hạn băng thông RAM, 4 chuỗi chọn expert khác nhau nên không dùng chung được.
+- `PARALLEL` > 1 tốn thêm VRAM: 4 slot + `-ub 2048` làm context nháp của MTP xin thêm 1,8 GB
+  (sửa bằng `--spec-draft-n-ubatch 512`) và đẩy mmproj ra khỏi VRAM (`MMPROJ_OFFLOAD=0`).
+
+## KV cache q4_0 hay q8_0
+
+Đo trên máy chủ Linux bằng `tools/evals.py`: cùng bản build, cùng GGUF IQ3_S + Repair LoRA, MTP 1, context mỗi
+slot 131072, sampling và mức suy nghĩ mặc định của server (chat template: `high`), chỉ khác `KV_TYPE`. Cùng bộ câu
+cho hai bên. Chỉ chấm câu trả lời cuối.
+
+| Bộ | Số câu | Context dùng | q8_0 | q4_0 |
+|---|---|---|---|---|
+| MMLU-Pro | 21 | 4 slot `-kvu`, 131072 | 15 | 18 |
+| HumanEval+ | 40 | 4 slot `-kvu` (q4_0; q8_0 20 câu đầu), 1 slot (q8_0 20 câu sau) | 35 | 33 |
+| MBPP+ | 40 | 4 slot `-kvu` (q4_0), 1 slot (q8_0) | 33 | 32 |
+| agent (gọi tool, sửa file) | 12 | như MBPP+ | 12 | 12 |
+| Global-MMLU tiếng Việt | 21 | 4 slot `-kvu` | 18 (tiếng Việt 21/21) | 17 (tiếng Việt 21/21) |
+| **Tổng 5 bộ ngắn** | **134** | | **113** | **112** |
+| long_vi, chi tiết tìm đúng | 4 bài × 3 | 1 slot, prompt 30K / 60K / 90K / 120K token | 12/12 | 12/12 |
+| Codeforces (dừng sớm) | 8 / 10 | 4 slot `-kvu` | 3/8 | không chạy |
+
+- Mỗi bên chỉ một lượt lấy mẫu: chênh 2–3 câu là nhiễu. Trên các câu hai bên khác nhau, q8_0 nhỉnh ở code
+  (HumanEval+ 4–2, MBPP+ 4–3), q4_0 nhỉnh ở MMLU-Pro (3–0). Không thấy q4_0 kém ở ngữ cảnh dài.
+- Codeforces bỏ khỏi phép so: model nghĩ tới 16K token mỗi bài, trên máy PCIe x4 mất 2–20 phút / bài.
+- Số slot không đổi model, context mỗi slot hay sampling; 4 slot chỉ để chạy song song (ghép batch có thể làm
+  số học lệch rất nhỏ, nhỏ hơn nhiều so với nhiễu lấy mẫu).
+
+Tốc độ (1 slot, `-ub 2048`, mmproj trên GPU, `tools/bench.py` chạy liền nhau):
+
+| Cấu hình | Sinh chữ (TB 4 prompt) | Prefill 29,5K | VRAM đỉnh |
+|---|---|---|---|
+| q4_0, 31 tầng ở RAM | 42,4 tok/s | 635 tok/s | 11 496 MiB |
+| q8_0, 33 tầng ở RAM | 42,7 tok/s | 596 tok/s | 11 562 MiB |
+
+Cùng 33 tầng, q4_0 sinh chữ chậm hơn ~10 % khi ngữ cảnh dài (prompt 90K–120K: 39–40 tok/s so với 43–45 tok/s,
+đo trong bộ long_vi), nên ~850 MiB VRAM q4_0 nhả ra (đủ thêm 2 tầng lên GPU) chỉ bù lại phần chậm đó.
+"Sinh chữ ngay sau prompt dài" của `bench.py` dao động mạnh theo tỉ lệ MTP đoán trúng (37,7–43,4 tok/s cho cùng
+một cấu hình q8_0), đừng so hai cấu hình bằng một lần đo số này.
+
+**Chọn q8_0**: chất lượng ngang, tốc độ ngang, q8_0 nhỉnh ở code và đã thử prompt 120K trên đúng cấu hình chạy
+thật (VRAM đỉnh 11 602 MiB, prefill ~614 tok/s, sinh chữ sau đó 43,5 tok/s). Máy chỉ thiếu VRAM vài trăm MiB
+(context lớn hơn, GPU 8 GB) thì q4_0 là cách nhả VRAM rẻ về chất lượng.
+
 ## Bẫy đã gặp
 
 - **Đặt `-ot` hoặc `-ngl` bằng tay thì `--fit` (tự chia GPU/CPU) bị tắt.** Thiếu `--n-cpu-moe` thì toàn bộ
@@ -125,20 +221,43 @@ Chạy `python3 tools/gguf_sizes.py <shard 1>` cho quant khác.
 - Với `LOAD_MODE=none`, expert ở RAM là bộ nhớ pinned (CUDA host). Trên Windows nó hiện trong bộ đếm
   "shared GPU memory" của Task Manager (12-15 GB tuỳ quant). Đó **không** phải tràn VRAM; tràn VRAM thật là khi
   VRAM dedicated chạm trần.
-- `--moe-cache-cpu-share` > 0 (để CPU tự tính một phần expert không có trong cache) chậm hơn trên máy này.
+- `--moe-cache-cpu-share` > 0 (để CPU tự tính một phần expert không có trong cache) chậm hơn trên máy tham chiếu,
+  không nhanh hơn trên máy chủ Linux.
 - **reasoning_effort**: chat template chỉ nhận `xhigh`, `high`, `low`, `off`. Gửi `medium` thì server báo
   lỗi. Không gửi thì template dùng `high`. Client như omp phải khai đúng danh sách này.
 - Proxy cũ đọc `resp.read(65536)` làm SSE bị dồn cục (chữ hiện từng đợt). Bản trong repo dùng `read1`; có test.
 - Cổng 8080/8081 đã bị chiếm (một bản server khác đang chạy) thì run script dừng với lỗi rõ ràng, không chạy chồng.
 - WSL2 ở chế độ mạng NAT: từ WSL gọi server trên Windows qua IP gateway (`ip route | grep default`),
   không phải `127.0.0.1`; IP này có thể đổi sau khi khởi động lại. Server phải nghe `HOST=0.0.0.0`.
+- **Container không ra được internet** dù `docker pull` chạy được (daemon có proxy riêng, còn mạng của container
+  đi qua proxy công ty đòi xác thực / chặn TLS). Vì vậy image dựng không cần mạng: `download.sh --docker` tải
+  và kiểm mọi thứ trên máy chủ, Dockerfile chỉ `COPY`. Code của model khi chấm cũng chạy trong container
+  `--network none`.
+- `--models-only` trước đây vẫn dò GPU và dừng trên máy không có `nvidia-smi`; nay chỉ dò khi tải bản build.
+- curl không có ngưỡng tốc độ có thể chờ mãi trên kết nối chết; `download.sh` bỏ kết nối dưới 1 KB/s trong 60 giây
+  và tải tiếp ở lần thử sau.
+- Một kết nối tới Hugging Face qua mạng có giới hạn chỉ ~17 MB/s; `aria2c` 16 kết nối nhanh hơn rõ (tốc độ thay đổi
+  theo giờ).
+- VRAM lúc nạp chưa phải đỉnh: bộ đệm tính toán của ubatch lớn được cấp khi prefill. Thử cấu hình mới bằng
+  `tools/bench.py` (có đo prefill ~30K token) trước khi đưa vào dịch vụ.
+- Tự hồi phục đã thử trên máy chủ: tiến trình chết thì Docker chạy lại, `healthy` sau ~12 s; tiến trình treo
+  (SIGSTOP) thì healthcheck báo `unhealthy` sau ~2 phút, autoheal khởi động lại (Docker đợi 30 s rồi mới giết
+  tiến trình treo), `healthy` ~50 s sau đó. `CURL_TIMEOUT` của autoheal phải dài hơn thời gian chờ dừng, nếu không
+  autoheal báo "Restarting container … failed" dù Docker vẫn khởi động lại xong.
+- Image không có `pkill` / `pgrep`; trong container dùng `pidof`.
+- `tools/evals.py` bộ `long_vi`: câu trả lời tiếng Việt hay viết "1.860 tấm"; so chuỗi thẳng với "1860" chấm sai,
+  nên máy chấm bỏ dấu ngăn hàng nghìn trước khi so.
 
 ## Mở ra mạng
 
 - `HOST=0.0.0.0` + `API_KEY=<chuỗi ngẫu nhiên dài>`. Khoá đi vào server qua biến môi trường `LLAMA_API_KEY`
   của riêng tiến trình server, không hiện trên dòng lệnh. `/health` không cần khoá.
 - Proxy chuyển nguyên header `Authorization` xuống llama-server.
-- Nên đặt sau reverse proxy có TLS nếu đi qua Internet.
+- Nên đặt sau reverse proxy có TLS nếu đi qua Internet. Qua tunnel / proxy có giới hạn thời gian chờ
+  (vd Cloudflare ~100 giây không có byte nào), client phải dùng `stream: true`: llama-server gửi dòng chú thích
+  SSE trong lúc prefill và proxy chuyển ngay; request không stream với prompt dài có thể bị cắt.
+- Docker: cổng publish theo `BIND:PUBLIC_PORT` (mặc định `127.0.0.1:8080`); tunnel chạy trên cùng máy chủ trỏ vào
+  `http://127.0.0.1:8080` là đủ, không cần mở cổng ra LAN.
 
 ## Kiểm tra sau khi chạy
 
@@ -155,8 +274,25 @@ curl -s http://127.0.0.1:8080/v1/chat/completions -H 'Content-Type: application/
 
 Server có `/slots` để xem số token prompt và cache của lượt gần nhất.
 
+Có `API_KEY` thì thêm `-H "Authorization: Bearer $KEY"` (trừ `/health`). Với Docker:
+
+```bash
+docker compose ps                         # llm phải "healthy"
+docker compose logs --tail 50 llm         # lệnh llama-server, lỗi nạp model / hết VRAM
+docker compose exec llm sh -c 'kill -9 $(pidof llama-server)'    # thử tiến trình chết: Docker chạy lại (~12 s)
+docker compose exec llm sh -c 'kill -STOP $(pidof llama-server)' # thử treo: unhealthy rồi autoheal khởi động lại
+```
+
 ## Cấu hình omp
 
-Mẫu ở `examples/omp-models.example.yml`. Thêm provider vào `~/.omp/agent/models.yml`, rồi đặt
+Mẫu ở `examples/omp-models.example.yml`. Thêm provider vào `~/.omp/agent/models.yml` (`contextWindow` = `CTX`,
+`apiKey` = `API_KEY`, `baseUrl` = nơi server / tunnel nghe), rồi đặt
 `modelRoles.default: qwen4-local/qwen4-35b-a3b` trong `~/.omp/agent/config.yml` nếu muốn dùng mặc định.
-Thử nhanh: `omp -p --model qwen4-local/qwen4-35b-a3b "1+1=?"`.
+Thử nhanh: `omp -p --model qwen4-local/qwen4-35b-a3b "1+1=?" < /dev/null`; ảnh:
+`omp -p --model ... @anh.png "Mô tả ảnh" < /dev/null` (`@file` là một tham số riêng, viết liền trong câu hỏi thì omp
+báo không thấy file; thiếu `< /dev/null` khi chạy từ script thì omp đợi stdin mãi).
+
+Ảnh: llama-server không đọc được WebP (gửi thẳng `data:image/webp` vào `/v1/chat/completions` ⇒ HTTP 400
+"Failed to load image or audio file"), PNG / JPEG thì được. `imageInputDecoder: stb` bật chế độ `excludeWebP` của
+omp: omp đổi WebP sang định dạng khác trước khi gửi, nên không cần extension riêng. Đã thử qua omp với cả ảnh PNG và
+ảnh WebP, model đều tả đúng ảnh.

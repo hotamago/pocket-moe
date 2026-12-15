@@ -17,6 +17,7 @@ Bộ đo (cùng câu, cùng seed cho mọi lượt chạy; chỉ chấm câu tr�
 
     python3 tools/evals.py prepare                                   # tải dữ liệu (cần pyarrow), chọn câu cố định
     python3 tools/evals.py run kv-q8_0 --api-key-file key.txt -j 4   # hỏi server, ghi results/evals/kv-q8_0/
+    python3 tools/evals.py run kv-q8_0 --suites codeforces -j 4      # Codeforces chạy riêng khi cần (rất lâu)
     python3 tools/evals.py run kv-q8_0 --suites long_vi -j 1         # bộ dài cần server có CTX đủ lớn
     python3 tools/evals.py score kv-q8_0                             # chấm; code chạy trong container không mạng
     python3 tools/evals.py report kv-q8_0 kv-q4_0                    # bảng so sánh, câu lệch nhau
@@ -1038,7 +1039,8 @@ def main():
     p.add_argument("--n", action="append", default=[], metavar="SUITE=N", help="số câu một bộ (mặc định %s)" % DEFAULT_N)
     p = sub.add_parser("run")
     p.add_argument("tag")
-    p.add_argument("--suites", default="mmlu_pro,humaneval,codeforces,vi")
+    p.add_argument("--suites", default="mmlu_pro,humaneval,mbpp,agent,vi",
+                   help="mặc định không có codeforces (chậm: tới 16K token mỗi bài) và long_vi (cần CTX lớn, chạy -j 1)")
     p.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
     p.add_argument("--api-key-file", help="file chứa API key (hoặc biến môi trường API_KEY)")
     p.add_argument("--model", help="mặc định: model đầu tiên ở /v1/models")
