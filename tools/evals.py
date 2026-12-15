@@ -1,0 +1,691 @@
+#!/usr/bin/env python3
+"""Đo chất lượng model qua API kiểu OpenAI, để so hai cấu hình của cùng một model (vd KV_TYPE=q8_0 với q4_0).
+
+Bộ đo (cùng câu, cùng seed cho mọi lượt chạy; chỉ chấm câu trả lời cuối `content`, không chấm phần suy nghĩ):
+
+  mmlu_pro    suy luận / kiến thức: MMLU-Pro (TIGER-Lab), 3 câu mỗi chuyên mục, 10 lựa chọn
+  humaneval   code: HumanEval+ (evalplus), chạy bộ test mở rộng
+  codeforces  đề thi lập trình: open-r1/codeforces (split test), đề stdin/stdout không cần checker riêng,
+              rating <= 2000, có >= 5 test chính thức; đạt khi qua mọi test
+  vi          tiếng Việt: Global-MMLU bản tiếng Việt (CohereLabs), đề bảo trả lời bằng tiếng Việt;
+              đạt khi đúng đáp án VÀ câu trả lời cuối là tiếng Việt
+  long_vi     ngữ cảnh dài tiếng Việt: sổ kho tổng hợp dài tới ~120K token, hỏi 3 chi tiết giấu ở các vị trí khác nhau
+
+    python3 tools/evals.py prepare                                   # tải dữ liệu (cần pyarrow), chọn câu cố định
+    python3 tools/evals.py run kv-q8_0 --api-key-file key.txt -j 4   # hỏi server, ghi results/evals/kv-q8_0/
+    python3 tools/evals.py run kv-q8_0 --suites long_vi -j 1         # bộ dài cần server có CTX đủ lớn
+    python3 tools/evals.py score kv-q8_0                             # chấm; code chạy trong container không mạng
+    python3 tools/evals.py report kv-q8_0 kv-q4_0                    # bảng so sánh, câu lệch nhau
+
+Chạy lại `run` cùng tên thì bỏ qua câu đã có kết quả (tiếp tục được khi bị ngắt).
+Code của model chạy bằng `docker run --network none` (image --sandbox-image), giới hạn RAM / tiến trình / thời gian.
+`--sandbox none` chạy thẳng trên máy: chỉ dùng trong máy ảo / container dùng một lần.
+"""
+import argparse
+import concurrent.futures as cf
+import hashlib
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "results", "evals")
+DATA = os.path.join(OUT, "data")
+SEED = 20261215
+SUITES = ["mmlu_pro", "humaneval", "codeforces", "vi", "long_vi"]
+HF = "https://huggingface.co/datasets"
+SOURCES = {  # revision cố định để mọi máy chọn đúng cùng bộ câu
+    "mmlu_pro": f"{HF}/TIGER-Lab/MMLU-Pro/resolve/b189ec765aa7ed75c8acfea42df31fdae71f97be/data/test-00000-of-00001.parquet",
+    "humaneval": f"{HF}/evalplus/humanevalplus/resolve/d32357cf319e50e9c8d8dab5ea876c72b0fd321b/test.jsonl",
+    "codeforces": f"{HF}/open-r1/codeforces/resolve/fbe3f6e903ee854eec2e69e9d96d0306cde59baf/data/test-00000-of-00001.parquet",
+    "vi": f"{HF}/CohereLabs/Global-MMLU/resolve/0e619dbeb34206cd48705a1a0ea7fb21cae09993/vi/test-00000-of-00001.parquet",
+}
+DEFAULT_N = {"mmlu_pro": 42, "humaneval": 40, "codeforces": 20, "vi": 42, "long_vi": 4}
+MAX_TOKENS = {"mmlu_pro": 8192, "humaneval": 8192, "codeforces": 16384, "vi": 8192, "long_vi": 6144}
+LONG_TARGETS = [30000, 60000, 90000, 120000]  # token prompt của bộ long_vi (cắt theo /tokenize của server)
+LETTERS = "ABCDEFGHIJ"
+
+
+def item_seed(item_id):
+    return int(hashlib.sha256(item_id.encode()).hexdigest()[:8], 16) % (2**31)
+
+
+def write_jsonl(path, rows):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def read_jsonl(path):
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(x) for x in f if x.strip()]
+
+
+# ---------------- prepare ----------------
+def fetch(url, dest):
+    if os.path.isfile(dest):
+        return dest
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    req = urllib.request.Request(url, headers={"User-Agent": "generic-client"})
+    with urllib.request.urlopen(req, timeout=120) as r, open(dest + ".part", "wb") as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+    os.replace(dest + ".part", dest)
+    return dest
+
+
+def parquet_rows(path):
+    try:
+        import pyarrow.parquet as pq
+    except ImportError:
+        raise SystemExit("prepare cần pyarrow (Debian/Ubuntu: sudo apt install python3-pyarrow; hoặc pip install pyarrow)")
+    return pq.read_table(path).to_pylist()
+
+
+def prep_mmlu_pro(rng, n):
+    rows = parquet_rows(fetch(SOURCES["mmlu_pro"], os.path.join(DATA, "src", "mmlu_pro.parquet")))
+    cats = sorted({r["category"] for r in rows})
+    per = max(1, n // len(cats))
+    out = []
+    for c in cats:
+        pool = sorted((r for r in rows if r["category"] == c), key=lambda r: r["question_id"])
+        for r in rng.sample(pool, per):
+            out.append({"id": f"mmlu_pro/{r['question_id']}", "category": c, "question": r["question"],
+                        "options": list(r["options"]), "answer": r["answer"]})
+    return out
+
+
+def prep_humaneval(rng, n):
+    rows = read_jsonl(fetch(SOURCES["humaneval"], os.path.join(DATA, "src", "humanevalplus.jsonl")))
+    return [{"id": r["task_id"], "prompt": r["prompt"], "entry_point": r["entry_point"], "test": r["test"]}
+            for r in sorted(rng.sample(rows, n), key=lambda r: int(r["task_id"].split("/")[1]))]
+
+
+def prep_codeforces(rng, n):
+    rows = parquet_rows(fetch(SOURCES["codeforces"], os.path.join(DATA, "src", "codeforces.parquet")))
+    ok = [r for r in rows if r["generated_checker"] is None and r["input_mode"] == "stdio"
+          and not r["interaction_format"] and r["rating"] and r["rating"] <= 2000
+          and len(r["official_tests"] or []) >= 5]
+    ok.sort(key=lambda r: r["id"])
+    out = []
+    for r in sorted(rng.sample(ok, min(n, len(ok))), key=lambda r: (r["rating"], r["id"])):
+        out.append({"id": f"cf/{r['id']}", "rating": r["rating"], "title": r["title"],
+                    "time_limit": r["time_limit"], "memory_limit": r["memory_limit"],
+                    "description": r["description"], "input_format": r["input_format"],
+                    "output_format": r["output_format"], "note": r["note"],
+                    "examples": r["examples"] or [], "tests": r["official_tests"]})
+    return out
+
+
+def prep_vi(rng, n):
+    rows = parquet_rows(fetch(SOURCES["vi"], os.path.join(DATA, "src", "global_mmlu_vi.parquet")))
+    cats = sorted({r["subject_category"] for r in rows})
+    per = max(1, n // len(cats))
+    out = []
+    for c in cats:
+        pool = sorted((r for r in rows if r["subject_category"] == c), key=lambda r: r["sample_id"])
+        for r in rng.sample(pool, per):
+            out.append({"id": f"vi/{r['sample_id']}", "category": c, "subject": r["subject"], "question": r["question"],
+                        "options": [r["option_a"], r["option_b"], r["option_c"], r["option_d"]], "answer": r["answer"]})
+    return out
+
+
+def prep_long(n):
+    return [{"id": f"long_vi/{t // 1000}k", "target_tokens": t, "doc_seed": SEED + t} for t in LONG_TARGETS[:n]]
+
+
+def cmd_prepare(args):
+    rng = random.Random(SEED)
+    builders = {"mmlu_pro": prep_mmlu_pro, "humaneval": prep_humaneval, "codeforces": prep_codeforces, "vi": prep_vi}
+    for s in args.suites:
+        n = args.n.get(s, DEFAULT_N[s])
+        rows = prep_long(n) if s == "long_vi" else builders[s](random.Random(f"{SEED}-{s}"), n)
+        write_jsonl(os.path.join(DATA, f"{s}.jsonl"), rows)
+        print(f"{s}: {len(rows)} câu -> {os.path.relpath(os.path.join(DATA, s + '.jsonl'), ROOT)}")
+    del rng
+
+
+# ---------------- prompts ----------------
+def prompt_for(suite, it, long_doc=None):
+    if suite == "mmlu_pro":
+        opts = "\n".join(f"{LETTERS[i]}. {o}" for i, o in enumerate(it["options"]))
+        return (f"Answer the following multiple choice question.\n\nQuestion: {it['question']}\n\nOptions:\n{opts}\n\n"
+                "Think it through, then finish with a final line of the form 'Answer: X' where X is the option letter.")
+    if suite == "vi":
+        opts = "\n".join(f"{LETTERS[i]}. {o}" for i, o in enumerate(it["options"]))
+        return (f"Hãy trả lời bằng tiếng Việt.\n\nCâu hỏi: {it['question']}\n\n{opts}\n\n"
+                "Giải thích ngắn gọn bằng tiếng Việt, rồi ghi đáp án ở dòng cuối theo dạng 'Đáp án: X' "
+                "(X là A, B, C hoặc D).")
+    if suite == "humaneval":
+        return ("Complete the following Python function. Reply with the complete function, including any imports "
+                f"and helper functions it needs, in a single ```python code block.\n\n```python\n{it['prompt']}```")
+    if suite == "codeforces":
+        ex = "\n\n".join(f"Input:\n```\n{e['input']}\n```\nOutput:\n```\n{e['output']}\n```" for e in it["examples"])
+        parts = [f"# {it['title']}", f"Time limit: {it['time_limit']:g} s. Memory limit: {it['memory_limit']:g} MB.",
+                 it["description"], "## Input\n" + (it["input_format"] or ""),
+                 "## Output\n" + (it["output_format"] or ""), "## Examples\n" + ex]
+        if it.get("note"):
+            parts.append("## Note\n" + it["note"])
+        return ("Solve the following competitive programming problem in Python 3. The program reads standard input "
+                "and writes standard output, and must be fast enough for the limits. Reply with the complete program "
+                "in a single ```python code block.\n\n" + "\n\n".join(parts))
+    if suite == "long_vi":
+        return (f"Hãy trả lời bằng tiếng Việt.\n\nDưới đây là sổ kho của công ty.\n\n{long_doc['text']}\n\n"
+                f"Dựa vào sổ kho trên, trả lời ba câu hỏi:\n{long_doc['questions']}\n"
+                "Trả lời ngắn gọn bằng tiếng Việt, mỗi câu một dòng.")
+    raise ValueError(suite)
+
+
+# ---------------- long_vi: tài liệu tổng hợp ----------------
+HO = ["Nguyễn", "Trần", "Lê", "Phạm", "Hoàng", "Vũ", "Đặng", "Bùi", "Đỗ", "Ngô", "Dương", "Lý"]
+TEN = ["An", "Bình", "Châu", "Dũng", "Giang", "Hà", "Hải", "Khánh", "Lan", "Minh", "Nga", "Phúc", "Quân", "Sơn",
+       "Thảo", "Trang", "Tuấn", "Vy", "Yến", "Long"]
+KHO = ["Đông Anh", "Gia Lâm", "Long Biên", "Hoàng Mai", "Thanh Trì", "Cầu Giấy", "Hà Đông", "Từ Liêm"]
+HANG = ["xi măng", "thép cuộn", "gạch men", "sơn nước", "ống nhựa", "dây điện", "kính cường lực", "tôn lạnh",
+        "gỗ ép", "keo dán"]
+
+
+def long_doc(seed, n_records):
+    """Sổ kho n_records dòng, giấu 3 chi tiết ở ~15%, ~50%, ~85%. Trả text, câu hỏi, đáp án (chuỗi phải xuất hiện)."""
+    rng = random.Random(seed)
+    lines = []
+    for i in range(1, n_records + 1):
+        lines.append(f"Phiếu {i}: ngày {rng.randint(1, 28)}/{rng.randint(1, 12)}, kho {rng.choice(KHO)} nhập "
+                     f"{rng.randint(5, 900)} đơn vị {rng.choice(HANG)}, người nhận {rng.choice(HO)} {rng.choice(TEN)}, "
+                     f"ghi chú: hàng nguyên đai, đã kiểm đếm đủ.")
+    code = f"K{rng.randint(10, 99)}-{rng.randint(1000, 9999)}"
+    person = f"{rng.choice(HO)} Thị {rng.choice(TEN)}"
+    qty = str(rng.randint(1000, 9999))
+    needles = [
+        (0.15, f"Thông báo nội bộ: mã mở két sắt của kho Bắc Ninh là {code}.", "Mã mở két sắt của kho Bắc Ninh là gì?", code),
+        (0.50, f"Thông báo nội bộ: thủ kho mới của kho Hải Phòng là bà {person}.", "Ai là thủ kho mới của kho Hải Phòng?", person),
+        (0.85, f"Thông báo nội bộ: lô hàng đá granite ngày 30/12 có số lượng {qty} tấm.",
+         "Lô hàng đá granite ngày 30/12 có bao nhiêu tấm?", qty),
+    ]
+    for frac, text, _, _ in sorted(needles, key=lambda x: -x[0]):
+        lines.insert(int(len(lines) * frac), text)
+    questions = "\n".join(f"{i + 1}. {q}" for i, (_, _, q, _) in enumerate(needles))
+    return {"text": "\n".join(lines), "questions": questions, "answers": [a for _, _, _, a in needles]}
+
+
+# ---------------- client ----------------
+class Client:
+    def __init__(self, base_url, api_key, timeout):
+        self.base = base_url.rstrip("/")
+        self.root = re.sub(r"/v1$", "", self.base)
+        self.key = api_key
+        self.timeout = timeout
+
+    def _req(self, url, body=None, timeout=None):
+        h = {"Content-Type": "application/json"}
+        if self.key:
+            h["Authorization"] = f"Bearer {self.key}"
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(url, data=data, headers=h)
+        with urllib.request.urlopen(req, timeout=timeout or self.timeout) as r:
+            return json.loads(r.read())
+
+    def chat(self, body):
+        return self._req(self.base + "/chat/completions", body)
+
+    def models(self):
+        return self._req(self.base + "/models", timeout=30)
+
+    def props(self):
+        try:
+            return self._req(self.root + "/props", timeout=30)
+        except (urllib.error.URLError, OSError, ValueError):
+            return None
+
+    def ntokens(self, text):
+        return len(self._req(self.root + "/tokenize", {"content": text}, timeout=300)["tokens"])
+
+
+def fit_long_doc(client, it):
+    """Chọn số dòng để prompt vừa target_tokens theo tokenizer của chính server."""
+    probe = long_doc(it["doc_seed"], 400)
+    per = client.ntokens(prompt_for("long_vi", it, probe)) / 400.0
+    n = int(it["target_tokens"] / per)
+    for _ in range(6):
+        doc = long_doc(it["doc_seed"], n)
+        k = client.ntokens(prompt_for("long_vi", it, doc))
+        if k <= it["target_tokens"]:
+            return doc, k
+        n = int(n * it["target_tokens"] / k * 0.995)
+    raise RuntimeError("không cắt được tài liệu dài vừa target")
+
+
+def cmd_run(args):
+    key = None
+    if args.api_key_file:
+        with open(args.api_key_file, encoding="utf-8") as f:
+            key = f.read().strip()
+    key = key or os.environ.get("API_KEY") or None
+    client = Client(args.base_url, key, args.timeout)
+    model = args.model or client.models()["data"][0]["id"]
+    tdir = os.path.join(OUT, args.tag)
+    os.makedirs(tdir, exist_ok=True)
+    meta_path = os.path.join(tdir, "meta.json")
+    meta = json.load(open(meta_path, encoding="utf-8")) if os.path.isfile(meta_path) else {}
+    props = client.props() or {}
+    meta.setdefault("runs", []).append({
+        "time": time.strftime("%Y-%m-%d %H:%M:%S"), "suites": args.suites, "model": model, "note": args.note,
+        "effort": args.effort, "sampling": args.sampling, "concurrency": args.jobs,
+        "server_n_ctx": (props.get("default_generation_settings") or {}).get("n_ctx") or props.get("n_ctx"),
+        "server_slots": props.get("total_slots"), "build": props.get("build_info")})
+    with open(meta_path, "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False, indent=1)
+
+    for suite in args.suites:
+        items = read_jsonl(os.path.join(DATA, f"{suite}.jsonl"))
+        if not items:
+            raise SystemExit(f"chưa có dữ liệu {suite}: chạy 'python3 tools/evals.py prepare' trước")
+        if args.limit:
+            items = items[: args.limit]
+        path = os.path.join(tdir, f"{suite}.jsonl")
+        done = {r["id"] for r in read_jsonl(path) if not r.get("error")}
+        if any(r.get("error") for r in read_jsonl(path)):  # bỏ dòng lỗi cũ để chạy lại
+            write_jsonl(path, [r for r in read_jsonl(path) if not r.get("error")])
+        todo = [it for it in items if it["id"] not in done]
+        print(f"[{suite}] {len(items)} câu, đã có {len(done)}, chạy {len(todo)}", flush=True)
+        lock = threading.Lock()
+        jobs = 1 if suite == "long_vi" else args.jobs
+
+        def one(it):
+            t0 = time.time()
+            rec = {"id": it["id"], "suite": suite}
+            try:
+                doc = None
+                if suite == "long_vi":
+                    doc, rec["prompt_tokens_fit"] = fit_long_doc(client, it)
+                    rec["answers"] = doc["answers"]
+                body = {"model": model, "messages": [{"role": "user", "content": prompt_for(suite, it, doc)}],
+                        "max_tokens": args.max_tokens or MAX_TOKENS[suite], "seed": item_seed(it["id"])}
+                body.update(args.sampling)
+                if args.effort:
+                    body["reasoning_effort"] = args.effort
+                r = client.chat(body)
+                ch = r["choices"][0]
+                msg = ch.get("message") or {}
+                tm = r.get("timings") or {}
+                rec.update({"content": msg.get("content") or "", "reasoning_chars": len(msg.get("reasoning_content") or ""),
+                            "finish_reason": ch.get("finish_reason"), "usage": r.get("usage"),
+                            "tps": tm.get("predicted_per_second"), "pps": tm.get("prompt_per_second")})
+            except Exception as e:  # ghi lỗi, lần chạy sau thử lại câu này
+                rec["error"] = repr(e)[:500]
+            rec["elapsed_s"] = round(time.time() - t0, 1)
+            with lock:
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                u = rec.get("usage") or {}
+                print(f"  {rec['id']}: {rec['elapsed_s']}s out={u.get('completion_tokens')} "
+                      f"fin={rec.get('finish_reason')} {('LỖI ' + rec['error'][:120]) if rec.get('error') else ''}",
+                      flush=True)
+
+        with cf.ThreadPoolExecutor(max_workers=jobs) as ex:
+            list(ex.map(one, todo))
+
+
+# ---------------- chấm ----------------
+VI_MARKS = set("ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ")
+
+
+def strip_code(text):
+    text = re.sub(r"```.*?```", " ", text, flags=re.S)
+    text = re.sub(r"\$\$.*?\$\$|\$[^$\n]*\$|\\\(.*?\\\)|\\\[.*?\\\]", " ", text, flags=re.S)
+    return re.sub(r"`[^`\n]*`", " ", text)
+
+
+def lang_stats(text):
+    """Tỉ lệ từ có dấu tiếng Việt và tỉ lệ ký tự CJK, sau khi bỏ code / công thức."""
+    t = strip_code(text)
+    words = re.findall(r"[^\W\d_]+", t.lower())
+    cjk = len(re.findall(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", t))
+    letters = sum(len(w) for w in words) or 1
+    vi = sum(1 for w in words if any(c in VI_MARKS for c in w))
+    return {"words": len(words), "vi_ratio": vi / len(words) if words else 0.0, "cjk_ratio": cjk / letters}
+
+
+def is_vietnamese(text):
+    s = lang_stats(text)
+    return s["words"] >= 3 and s["vi_ratio"] >= 0.2 and s["cjk_ratio"] < 0.02
+
+
+def extract_choice(text, letters):
+    pats = [rf"(?:Đáp án|Answer)\s*(?:đúng)?\s*(?:là|is)?\s*[:：]?\s*\**\s*\(?([{letters}])\)?\b",
+            rf"\\boxed\{{\s*\(?([{letters}])\)?\s*\}}"]
+    for p in pats:
+        m = re.findall(p, text, flags=re.I)
+        if m:
+            return m[-1].upper()
+    return None
+
+
+def extract_code(text):
+    blocks = re.findall(r"```[ \t]*(?:python3?|py)?[ \t]*\n(.*?)```", text, flags=re.S | re.I)
+    if blocks:
+        return blocks[-1]
+    m = re.search(r"```[ \t]*(?:python3?|py)?[ \t]*\n(.*)$", text, flags=re.S | re.I)  # khối chưa đóng
+    return m.group(1) if m else None
+
+
+def tokens_equal(out, expected):
+    return out.split() == expected.split()
+
+
+# Phần test của HumanEval+ chỉ dùng np.float64 / np.float32 / np.ndarray / np.testing.assert_allclose.
+# Image sandbox không có numpy (và không có mạng để cài) thì dùng bản thay tối thiểu này.
+NUMPY_SHIM = r'''
+"""Bản thay tối thiểu cho numpy, chỉ đủ cho phần test của HumanEval+."""
+import math
+
+
+class ndarray:
+    pass
+
+
+float64 = float
+float32 = float
+
+
+class _Testing:
+    @staticmethod
+    def assert_allclose(actual, desired, rtol=1e-07, atol=0, equal_nan=True, err_msg="", verbose=True):
+        def walk(a, d):
+            if isinstance(d, (list, tuple)):
+                if not isinstance(a, (list, tuple)) or len(a) != len(d):
+                    raise AssertionError(f"khác hình dạng: {a!r} != {d!r}")
+                for x, y in zip(a, d):
+                    walk(x, y)
+                return
+            try:
+                fa, fd = float(a), float(d)
+            except (TypeError, ValueError):
+                raise AssertionError(f"không so được: {a!r} != {d!r}")
+            if math.isnan(fa) or math.isnan(fd):
+                if not (equal_nan and math.isnan(fa) and math.isnan(fd)):
+                    raise AssertionError(f"{a!r} != {d!r}")
+                return
+            if math.isinf(fa) or math.isinf(fd):
+                if fa != fd:
+                    raise AssertionError(f"{a!r} != {d!r}")
+                return
+            if abs(fa - fd) > atol + rtol * abs(fd):
+                raise AssertionError(f"{a!r} != {d!r} (atol={atol}, rtol={rtol})")
+        walk(actual, desired)
+
+
+testing = _Testing()
+'''
+
+RUNNER = r'''
+import json, os, subprocess, sys, tempfile
+job = json.load(open(sys.argv[1], encoding="utf-8"))
+PROG = os.environ.get("EVAL_PROG", "/tmp/prog.py")
+res = {"n_pass": 0, "n_total": 0}
+child_env = dict(os.environ)
+try:
+    import numpy  # noqa: F401
+except ImportError:
+    shim = tempfile.mkdtemp(prefix="npshim-")
+    os.makedirs(os.path.join(shim, "numpy"))
+    with open(os.path.join(shim, "numpy", "__init__.py"), "w", encoding="utf-8") as f:
+        f.write(job.get("numpy_shim", ""))
+    child_env["PYTHONPATH"] = shim
+    res["numpy"] = "shim"
+def run(code_path, stdin, timeout):
+    return subprocess.run([sys.executable, code_path], input=stdin, capture_output=True, text=True,
+                          timeout=timeout, env=child_env)
+try:
+    open(PROG, "w", encoding="utf-8").write(job["program"])
+    if job["kind"] == "script":
+        res["n_total"] = 1
+        try:
+            p = run(PROG, "", job["timeout"])
+            res["n_pass"] = int(p.returncode == 0)
+            if p.returncode:
+                res["error"] = (p.stderr or "")[-400:]
+        except subprocess.TimeoutExpired:
+            res["error"] = "timeout"
+    else:
+        res["n_total"] = len(job["tests"])
+        for t in job["tests"]:
+            try:
+                p = run(PROG, t["input"], job["timeout"])
+            except subprocess.TimeoutExpired:
+                res["error"] = "timeout"; break
+            if p.returncode != 0:
+                res["error"] = "runtime: " + (p.stderr or "")[-300:]; break
+            if p.stdout.split() != t["output"].split():
+                res["error"] = "wrong answer"; break
+            res["n_pass"] += 1
+except Exception as e:
+    res["error"] = repr(e)[:300]
+print(json.dumps(res))
+'''
+
+
+def run_sandboxed(job, sandbox, image, wall):
+    with tempfile.TemporaryDirectory(prefix="evals-") as d:
+        os.chmod(d, 0o755)
+        with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
+            json.dump(job, f)
+        with open(os.path.join(d, "runner.py"), "w", encoding="utf-8") as f:
+            f.write(RUNNER)
+        for n in ("job.json", "runner.py"):
+            os.chmod(os.path.join(d, n), 0o644)
+        env = None
+        if sandbox == "docker":
+            cmd = ["docker", "run", "--rm", "--network", "none", "--memory", "2g", "--memory-swap", "2g",
+                   "--pids-limit", "256", "--cpus", "2", "--read-only", "--tmpfs", "/tmp:rw,size=256m",
+                   "--user", "65534:65534", "-v", f"{d}:/job:ro", image, "python3", "/job/runner.py", "/job/job.json"]
+        else:
+            cmd = [sys.executable, os.path.join(d, "runner.py"), os.path.join(d, "job.json")]
+            env = dict(os.environ, EVAL_PROG=os.path.join(d, "prog.py"))
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=wall, env=env, cwd=d)
+        except subprocess.TimeoutExpired:
+            return {"n_pass": 0, "n_total": 0, "error": "sandbox wall timeout"}
+        try:
+            return json.loads(p.stdout.strip().splitlines()[-1])
+        except (IndexError, ValueError):
+            return {"n_pass": 0, "n_total": 0, "error": "sandbox: " + (p.stderr or p.stdout)[-300:]}
+
+
+def score_item(suite, rec, it, args):
+    content = rec.get("content") or ""
+    out = {"id": rec["id"], "suite": suite, "finish_reason": rec.get("finish_reason")}
+    if rec.get("error"):
+        out.update(ok=False, why="request error")
+        return out
+    if suite in ("mmlu_pro", "vi"):
+        letters = LETTERS[: len(it["options"])]
+        got = extract_choice(content, letters)
+        out.update(got=got, want=it["answer"], correct=got == it["answer"])
+        if suite == "vi":
+            out.update(vi=is_vietnamese(content), lang=lang_stats(content))
+            out["ok"] = out["correct"] and out["vi"]
+        else:
+            out["ok"] = out["correct"]
+        return out
+    if suite == "long_vi":
+        norm = content.lower()
+        found = [a.lower() in norm for a in rec["answers"]]
+        out.update(found=sum(found), of=len(found), vi=is_vietnamese(content), ok=all(found),
+                   prompt_tokens=(rec.get("usage") or {}).get("prompt_tokens"))
+        return out
+    code = extract_code(content)
+    if not code:
+        out.update(ok=False, why="no code block")
+        return out
+    if suite == "humaneval":
+        if f"def {it['entry_point']}" not in code:
+            code = it["prompt"] + "\n" + code
+        job = {"kind": "script", "program": code + "\n\n" + it["test"] + f"\n\ncheck({it['entry_point']})\n",
+               "timeout": 60, "numpy_shim": NUMPY_SHIM}
+        wall = 120
+    else:
+        tl = max(3.0, 3.0 * float(it["time_limit"] or 1))
+        job = {"kind": "stdio", "program": code, "tests": it["tests"], "timeout": tl}
+        wall = int(tl * len(it["tests"]) + 60)
+    r = run_sandboxed(job, args.sandbox, args.sandbox_image, wall)
+    out.update(ok=r.get("n_total", 0) > 0 and r["n_pass"] == r["n_total"], tests=f"{r.get('n_pass')}/{r.get('n_total')}",
+               why=r.get("error"))
+    return out
+
+
+def cmd_score(args):
+    if args.sandbox == "docker" and not shutil.which("docker"):
+        raise SystemExit("không có docker: cài docker hoặc dùng --sandbox none (chỉ trong máy dùng một lần)")
+    tdir = os.path.join(OUT, args.tag)
+    all_scores = []
+    for suite in SUITES:
+        recs = [r for r in read_jsonl(os.path.join(tdir, f"{suite}.jsonl")) if not r.get("error")]
+        if not recs:
+            continue
+        items = {it["id"]: it for it in read_jsonl(os.path.join(DATA, f"{suite}.jsonl"))}
+        latest = {}
+        for r in recs:
+            latest[r["id"]] = r
+        with cf.ThreadPoolExecutor(max_workers=args.jobs) as ex:
+            scores = list(ex.map(lambda r: score_item(suite, r, items.get(r["id"], {}), args), latest.values()))
+        all_scores += scores
+        n_ok = sum(1 for s in scores if s["ok"])
+        print(f"{suite}: {n_ok}/{len(scores)}")
+    write_jsonl(os.path.join(tdir, "scores.jsonl"), all_scores)
+
+
+# ---------------- báo cáo ----------------
+def summarize(tag):
+    tdir = os.path.join(OUT, tag)
+    scores = {s["id"]: s for s in read_jsonl(os.path.join(tdir, "scores.jsonl"))}
+    recs = {}
+    for suite in SUITES:
+        for r in read_jsonl(os.path.join(tdir, f"{suite}.jsonl")):
+            if not r.get("error"):
+                recs[r["id"]] = r
+    return scores, recs
+
+
+def cmd_report(args):
+    data = {t: summarize(t) for t in args.tags}
+    head = ["Bộ đo", "Số câu"] + [f"{t}" for t in args.tags]
+    if len(args.tags) == 2:
+        head += [f"chỉ {args.tags[0]} đúng", f"chỉ {args.tags[1]} đúng"]
+    head += [f"token ra TB ({t})" for t in args.tags] + [f"tok/s TB ({t})" for t in args.tags]
+    rows = []
+    for suite in SUITES:
+        ids = set.intersection(*[{i for i, s in data[t][0].items() if s["suite"] == suite} for t in args.tags])
+        if not ids:
+            continue
+        row = [suite, str(len(ids))]
+        for t in args.tags:
+            sc = data[t][0]
+            ok = sum(1 for i in ids if sc[i]["ok"])
+            extra = ""
+            if suite == "vi":
+                c = sum(1 for i in ids if sc[i].get("correct"))
+                v = sum(1 for i in ids if sc[i].get("vi"))
+                extra = f" (đúng đáp án {c}, tiếng Việt {v})"
+            if suite == "long_vi":
+                f_ = sum(sc[i].get("found", 0) for i in ids)
+                of = sum(sc[i].get("of", 0) for i in ids)
+                extra = f" (chi tiết {f_}/{of})"
+            trunc = sum(1 for i in ids if sc[i].get("finish_reason") == "length")
+            row.append(f"{ok}/{len(ids)}{extra}" + (f", {trunc} bị cắt" if trunc else ""))
+        if len(args.tags) == 2:
+            a, b = (data[t][0] for t in args.tags)
+            row += [str(sum(1 for i in ids if a[i]["ok"] and not b[i]["ok"])),
+                    str(sum(1 for i in ids if b[i]["ok"] and not a[i]["ok"]))]
+        for t in args.tags:
+            toks = [(data[t][1][i].get("usage") or {}).get("completion_tokens") or 0 for i in ids if i in data[t][1]]
+            row.append(str(round(sum(toks) / len(toks))) if toks else "-")
+        for t in args.tags:
+            tps = [data[t][1][i].get("tps") for i in ids if i in data[t][1] and data[t][1][i].get("tps")]
+            row.append(f"{sum(tps) / len(tps):.1f}" if tps else "-")
+        rows.append(row)
+    print("| " + " | ".join(head) + " |")
+    print("|" + "---|" * len(head))
+    for r in rows:
+        print("| " + " | ".join(r) + " |")
+    if len(args.tags) == 2 and args.diff:
+        a, b = (data[t][0] for t in args.tags)
+        for i in sorted(set(a) & set(b)):
+            if a[i]["ok"] != b[i]["ok"]:
+                print(f"- {i}: {args.tags[0]}={'đúng' if a[i]['ok'] else 'sai'} "
+                      f"({a[i].get('why') or a[i].get('got') or a[i].get('found')}), "
+                      f"{args.tags[1]}={'đúng' if b[i]['ok'] else 'sai'} ({b[i].get('why') or b[i].get('got') or b[i].get('found')})")
+
+
+def parse_kv(items):
+    out = {}
+    for kv in items:
+        k, _, v = kv.partition("=")
+        if not _:
+            raise SystemExit(f"cần dạng KEY=VALUE: {kv}")
+        try:
+            out[k] = json.loads(v)
+        except ValueError:
+            out[k] = v
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("prepare")
+    p.add_argument("--suites", default=",".join(SUITES))
+    p.add_argument("--n", action="append", default=[], metavar="SUITE=N", help="số câu một bộ (mặc định %s)" % DEFAULT_N)
+    p = sub.add_parser("run")
+    p.add_argument("tag")
+    p.add_argument("--suites", default="mmlu_pro,humaneval,codeforces,vi")
+    p.add_argument("--base-url", default="http://127.0.0.1:8080/v1")
+    p.add_argument("--api-key-file", help="file chứa API key (hoặc biến môi trường API_KEY)")
+    p.add_argument("--model", help="mặc định: model đầu tiên ở /v1/models")
+    p.add_argument("-j", "--jobs", type=int, default=1, help="số request song song (<= số slot của server)")
+    p.add_argument("--effort", help="reasoning_effort gửi kèm (low / high / xhigh); bỏ trống = mặc định của template")
+    p.add_argument("--max-tokens", type=int, help="ghi đè giới hạn token ra cho mọi bộ (mặc định %s)" % MAX_TOKENS)
+    p.add_argument("--sample", action="append", default=[], metavar="KEY=VALUE",
+                   help="tham số sampling gửi kèm, vd temperature=0.7 (mặc định: theo server)")
+    p.add_argument("--limit", type=int, help="chỉ chạy N câu đầu mỗi bộ (thử nhanh)")
+    p.add_argument("--timeout", type=int, default=7200)
+    p.add_argument("--note", default="", help="ghi chú cấu hình server vào meta.json")
+    p = sub.add_parser("score")
+    p.add_argument("tag")
+    p.add_argument("--sandbox", choices=["docker", "none"], default="docker")
+    p.add_argument("--sandbox-image", default="python:3.13.17-slim-trixie")
+    p.add_argument("-j", "--jobs", type=int, default=4)
+    p = sub.add_parser("report")
+    p.add_argument("tags", nargs="+")
+    p.add_argument("--diff", action="store_true", help="liệt kê câu mà hai lượt chấm khác nhau")
+    args = ap.parse_args()
+    if args.cmd in ("prepare", "run"):
+        args.suites = [s for s in args.suites.split(",") if s]
+        for s in args.suites:
+            if s not in SUITES:
+                raise SystemExit(f"bộ đo lạ: {s} (có: {', '.join(SUITES)})")
+    if args.cmd == "prepare":
+        args.n = {k: int(v) for k, v in parse_kv(args.n).items()}
+        cmd_prepare(args)
+    elif args.cmd == "run":
+        args.sampling = parse_kv(args.sample)
+        cmd_run(args)
+    elif args.cmd == "score":
+        cmd_score(args)
+    else:
+        cmd_report(args)
+
+
+if __name__ == "__main__":
+    main()
