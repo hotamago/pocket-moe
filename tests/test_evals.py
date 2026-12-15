@@ -56,7 +56,7 @@ class TestSandbox(unittest.TestCase):
         it = {"entry_point": "add", "prompt": "def add(a, b):\n    pass\n",
               "test": "import numpy as np\n\ndef check(candidate):\n"
                       "    np.testing.assert_allclose(candidate(0.1, 0.2), 0.3, atol=1e-6)\n"
-                      "    assert isinstance(candidate(1.0, 2.0), np.float64)\n"}
+                      "    assert isinstance(candidate(1.0, 2.0), (float, np.float64))\n"}  # máy có numpy thật: float không phải np.float64
         ok = evals.score_item("humaneval", {"id": "h/1", "content": "```python\ndef add(a, b):\n    return a + b\n```"},
                               it, Args())
         self.assertTrue(ok["ok"], ok)
