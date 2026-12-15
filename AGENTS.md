@@ -23,7 +23,7 @@ trước khi hứa hẹn tốc độ.
 
 | Phần | Windows 11 + CUDA 13.5 | Linux |
 |---|---|---|
-| `scripts/download.sh` tải, kiểm SHA-256 | hàm tải đã chạy thật ở bản trước (cùng logic); bản hiện tại chỉ kiểm `--dry-run` bằng test | **đã chạy** (Ubuntu 26.04): curl cho bản build, kiểm lại SHA-256 model của cả hai `MODEL` tải bằng aria2c, `--docker` |
+| `scripts/download.sh` tải, kiểm SHA-256 | hàm tải đã chạy thật ở bản trước (cùng logic); bản hiện tại chỉ kiểm `--dry-run` bằng test | **đã chạy** (Ubuntu 26.04): curl cho bản build, kiểm lại SHA-256 file model đã có sẵn của cả hai `MODEL`, `--docker` |
 | Giải nén bản build vào `bin/` (`install_bin`) | **chưa chạy** (bin/ trên máy tham chiếu được giải nén tay) | **đã chạy** với `cuda-12.8` |
 | `scripts/run.ps1` / `scripts/run.sh` dựng lệnh | test so khớp hai bản | test bash; test `run.ps1 -PrintCmd` bằng PowerShell 7.7 trên Linux; `run.sh` chạy thật trong Docker |
 | Chạy server thật, omp, ảnh | đã chạy thật với đúng lệnh mà `run.ps1 -PrintCmd` in ra; bản `run.ps1` mới chưa tự khởi động lần nào | **đã chạy** bằng Docker Compose, omp gọi qua mạng |
