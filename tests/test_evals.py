@@ -3,6 +3,7 @@
 
 Chạy: python3 -m unittest discover -s tests -v
 """
+import json
 import os
 import sys
 import unittest
@@ -104,3 +105,140 @@ class TestScoreText(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeClient:
+    """Đóng vai model: mỗi lượt trả một phần tử của kịch bản (danh sách tool call, hoặc chuỗi trả lời cuối)."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.bodies = []
+
+    def chat(self, body):
+        self.bodies.append(json.loads(json.dumps(body)))  # như client thật: gửi đi bản chụp lúc gọi
+        step = self.script.pop(0)
+        if isinstance(step, str):
+            msg = {"role": "assistant", "content": step}
+        else:
+            msg = {"role": "assistant", "content": None, "tool_calls": [
+                {"id": f"c{i}", "type": "function", "function": {"name": n, "arguments": a if isinstance(a, str)
+                                                                    else json.dumps(a, ensure_ascii=False)}}
+                for i, (n, a) in enumerate(step)]}
+        return {"choices": [{"message": msg, "finish_reason": "stop" if isinstance(step, str) else "tool_calls"}],
+                "usage": {"completion_tokens": 10, "prompt_tokens": 100}, "timings": {"predicted_per_second": 40.0}}
+
+
+SLUG = ('import re\nimport unicodedata\n\n\ndef strip_accents(s):\n    s = s.replace("đ", "d").replace("Đ", "D")\n'
+        '    return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn")\n\n\n'
+        'def slugify(s):\n    s = strip_accents(s).lower()\n    return re.sub(r"[^a-z0-9]+", "-", s).strip("-")\n')
+GOOD = {  # lời giải đúng cho từng ca
+    "agent/weather": [[("get_weather", {"city": "Đà Nẵng"})], "Đà Nẵng đang mưa rào, 27°C, khả năng mưa 80%, nên mang ô."],
+    "agent/calc": [[("calculator", {"expression": "(17*23) + 456/8"})], "Kết quả là 448."],
+    "agent/time_en": [[("get_time", {"timezone": "Asia/Tokyo"})], "It is 19:42 in Tokyo."],
+    "agent/no_tool": ["Chào bạn, mình có thể đọc, sửa code và trả lời câu hỏi về project của bạn."],
+    "agent/email_chain": [[("get_user", {"user_id": "U-1042"})],
+                          [("send_email", {"to": "mai.tran@example.com", "subject": "Đơn hàng đã giao",
+                                           "body": "Đơn hàng #A77 đã giao thành công."})], "Đã gửi."],
+    "agent/event_args": [[("create_event", {"title": "Review sprint 12", "date": "2026-12-20", "time": "14:30",
+                                            "attendees": ["An", "Bình"]})], "Đã tạo cuộc họp."],
+    "agent/edit_config": [[("read_file", {"path": "app/config.py"})],
+                          [("edit_file", {"path": "app/config.py", "old_text": "DEBUG = True", "new_text": "DEBUG = False"}),
+                           ("edit_file", {"path": "./app/config.py", "old_text": "PORT = 8000", "new_text": "PORT = 8080"})],
+                          "Đã đổi PORT thành 8080 và tắt DEBUG."],
+    "agent/fix_bug": [[("edit_file", {"path": "utils/stats.py",
+                                      "old_text": "    for i in range(1, len(xs)):\n        total += xs[i]\n    return total / len(xs)\n",
+                                      "new_text": "    if not xs:\n        return 0.0\n    return sum(xs) / len(xs)\n"})],
+                      "Đã sửa: cộng đủ phần tử và trả 0.0 khi rỗng."],
+    "agent/add_func": [[("write_file", {"path": "text/slug.py", "content": SLUG})], "Đã thêm slugify."],
+    "agent/rename": [[("list_files", {})],
+                     [("edit_file", {"path": "geo/shapes.py", "old_text": "def calc_area", "new_text": "def rect_area"}),
+                      ("write_file", {"path": "main.py", "content": "from geo.shapes import rect_area, perimeter\n\n"
+                                                                    "print(rect_area(3, 4), perimeter(3, 4))\n"})],
+                     "Đã đổi tên ở geo/shapes.py và main.py."],
+    "agent/find_info": [[("list_files", {})], [("read_file", {"path": "pyproject.toml"})],
+                        "Project đang ở phiên bản 2.7.1 và cần Python từ 3.11 trở lên."],
+    "agent/missing_path": [[("read_file", {"path": "main.py"})], [("list_files", {})],
+                           [("edit_file", {"path": "src/main.py", "old_text": "Hello", "new_text": "Xin chào"})],
+                           "Đã đổi lời chào trong src/main.py."],
+}
+BAD = {  # lời giải sai mà máy chấm phải bắt
+    "agent/edit_config": [[("edit_file", {"path": "app/config.py", "old_text": "PORT = 8000", "new_text": "PORT = 8080"})], "Xong."],
+    "agent/no_tool": [[("get_weather", {"city": "Hà Nội"})], "Chào bạn."],
+    "agent/event_args": [[("create_event", {"title": "Review sprint 12", "date": "20/12/2026", "time": "14:30",
+                                            "attendees": ["An", "Bình"]})], "Xong."],
+    "agent/fix_bug": [[("edit_file", {"path": "utils/stats.py", "old_text": "range(1, len(xs))",
+                                      "new_text": "range(len(xs))"})], "Xong."],
+    "agent/email_chain": [[("send_email", {"to": "u-1042@example.com", "subject": "x", "body": "A77"})], "Xong."],
+    "agent/weather": [[("get_weather", {"city": "Đà Nẵng"})], "It is raining, 27 C, take an umbrella."],
+}
+
+
+class TestAgent(unittest.TestCase):
+    def run_case(self, case_id, script):
+        it = next(c for c in evals.AGENT_CASES if c["id"] == case_id)
+        client = FakeClient(script)
+        rec = evals.run_agent_case(client, "m", it, {"model": "m", "max_tokens": 100})
+        rec.update(id=case_id)
+        self.assertFalse(client.script, "kịch bản chưa chạy hết")
+        return evals.score_item("agent", rec, it, Args()), rec, client
+
+    def test_good_solutions_pass(self):
+        self.assertEqual(sorted(GOOD), sorted(c["id"] for c in evals.AGENT_CASES))
+        for cid, script in GOOD.items():
+            with self.subTest(cid):
+                r, _, _ = self.run_case(cid, script)
+                self.assertTrue(r["ok"], r)
+
+    def test_bad_solutions_fail(self):
+        for cid, script in BAD.items():
+            with self.subTest(cid):
+                r, _, _ = self.run_case(cid, script)
+                self.assertFalse(r["ok"], r)
+                self.assertTrue(r["why"])
+
+    def test_loop_sends_tool_results(self):
+        _, rec, client = self.run_case("agent/missing_path", GOOD["agent/missing_path"])
+        msgs = client.bodies[-1]["messages"]
+        tool_msgs = [m for m in msgs if m["role"] == "tool"]
+        self.assertIn("not found", tool_msgs[0]["content"])
+        self.assertEqual(tool_msgs[0]["tool_call_id"], "c0")
+        self.assertIn("src/main.py", tool_msgs[1]["content"])
+        self.assertEqual(rec["turns"], 4)
+        self.assertEqual(rec["usage"]["completion_tokens"], 40)
+        self.assertEqual([t["function"]["name"] for t in client.bodies[0]["tools"]], evals.FS_TOOLS)
+
+    def test_tools(self):
+        files, sent = {"a.py": "x = 1\nx = 1\n"}, []
+        self.assertIn("2 times", evals.run_tool("edit_file", {"path": "a.py", "old_text": "x = 1", "new_text": "y"},
+                                                 files, sent))
+        self.assertEqual(files["a.py"], "x = 1\nx = 1\n")
+        self.assertEqual(evals.run_tool("calculator", {"expression": "(17*23) + 456/8"}, files, sent), "448")
+        self.assertTrue(evals.run_tool("calculator", {"expression": "__import__('os').getcwd()"}, files, sent)
+                        .startswith("error"))
+        self.assertTrue(evals.run_tool("calculator", {"expression": "9**9**9"}, files, sent).startswith("error"))
+
+    def test_bad_json_arguments(self):
+        r, rec, client = self.run_case("agent/calc", [[("calculator", "{not json")], "Kết quả là 448."])
+        self.assertIn("invalid JSON", client.bodies[-1]["messages"][-1]["content"])
+        self.assertEqual(rec["calls"][0]["args"], {"_raw": "{not json"})
+        self.assertTrue(r["ok"])  # có gọi calculator và trả lời đúng
+
+    def test_turn_limit(self):
+        it = next(c for c in evals.AGENT_CASES if c["id"] == "agent/calc")
+        rec = evals.run_agent_case(FakeClient([[("calculator", {"expression": "1+1"})]] * evals.AGENT_MAX_TURNS),
+                                   "m", it, {"model": "m"})
+        self.assertEqual(rec["why"], "hết lượt")
+        self.assertEqual(rec["content"], "")
+
+
+class TestMbpp(unittest.TestCase):
+    def test_mbpp_with_allclose(self):
+        it = {"test_imports": ["import math"],
+              "test": "import numpy as np\n\ndef assertion(out, exp, atol):\n    if out != exp and atol != 0:\n"
+                      "        assert np.allclose(out, exp, rtol=1e-07, atol=atol)\n    else:\n        assert out == exp\n\n"
+                      "inputs = [[2.0], [3.0]]\nresults = [math.pi * 4, math.pi * 9]\n"
+                      "for i, (inp, exp) in enumerate(zip(inputs, results)):\n    assertion(area(*inp), exp, 1e-6)\n"}
+        good = "```python\nimport math\ndef area(r):\n    return math.pi * r * r + 1e-9\n```"
+        self.assertTrue(evals.score_item("mbpp", {"id": "mbpp/1", "content": good}, it, Args())["ok"])
+        bad = "```python\ndef area(r):\n    return 3.14 * r * r\n```"
+        self.assertFalse(evals.score_item("mbpp", {"id": "mbpp/1", "content": bad}, it, Args())["ok"])

@@ -8,8 +8,11 @@
 # Tham số của container (command:) đi tiếp vào llama-server, như "bash scripts/run.sh -- <cờ>".
 set -euo pipefail
 src="${POCKET_MOE_CONFIG:-/config/config.env}"
-eff="$(mktemp /tmp/config.XXXXXX.env)"
-chmod 600 "$eff"
+# Một file cố định, ghi đè mỗi lần container khởi động (lại): /tmp của container còn nguyên qua các lần
+# restart, file tạm tên ngẫu nhiên sẽ dồn lại mỗi lần một bản sao config (có API_KEY).
+eff=/tmp/pocket-moe.env
+rm -f /tmp/config.*.env "$eff"
+(umask 077 && : > "$eff")
 if [ -f "$src" ]; then
     cat "$src" > "$eff"
 else

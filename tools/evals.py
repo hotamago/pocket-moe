@@ -5,6 +5,10 @@ Bộ đo (cùng câu, cùng seed cho mọi lượt chạy; chỉ chấm câu tr�
 
   mmlu_pro    suy luận / kiến thức: MMLU-Pro (TIGER-Lab), 3 câu mỗi chuyên mục, 10 lựa chọn
   humaneval   code: HumanEval+ (evalplus), chạy bộ test mở rộng
+  mbpp        code: MBPP+ (evalplus), đề một câu + một test ví dụ, chạy bộ test mở rộng
+  agent       agent: 12 ca ngắn gọi tool (thời tiết, máy tính, email, lịch...) và sửa file trên hệ file ảo
+              (sửa cấu hình, sửa lỗi, thêm hàm, đổi tên...); chấm tự động theo tham số tool, nội dung file,
+              test chạy trong sandbox
   codeforces  đề thi lập trình: open-r1/codeforces (split test), đề stdin/stdout không cần checker riêng,
               rating <= 2000, có >= 5 test chính thức; đạt khi qua mọi test
   vi          tiếng Việt: Global-MMLU bản tiếng Việt (CohereLabs), đề bảo trả lời bằng tiếng Việt;
@@ -41,16 +45,19 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "results", "evals")
 DATA = os.path.join(OUT, "data")
 SEED = 20261215
-SUITES = ["mmlu_pro", "humaneval", "codeforces", "vi", "long_vi"]
+SUITES = ["mmlu_pro", "humaneval", "mbpp", "agent", "codeforces", "vi", "long_vi"]
 HF = "https://huggingface.co/datasets"
 SOURCES = {  # revision cố định để mọi máy chọn đúng cùng bộ câu
     "mmlu_pro": f"{HF}/TIGER-Lab/MMLU-Pro/resolve/b189ec765aa7ed75c8acfea42df31fdae71f97be/data/test-00000-of-00001.parquet",
     "humaneval": f"{HF}/evalplus/humanevalplus/resolve/d32357cf319e50e9c8d8dab5ea876c72b0fd321b/test.jsonl",
     "codeforces": f"{HF}/open-r1/codeforces/resolve/fbe3f6e903ee854eec2e69e9d96d0306cde59baf/data/test-00000-of-00001.parquet",
     "vi": f"{HF}/CohereLabs/Global-MMLU/resolve/0e619dbeb34206cd48705a1a0ea7fb21cae09993/vi/test-00000-of-00001.parquet",
+    "mbpp": f"{HF}/evalplus/mbppplus/resolve/b2d74c91837c3f2a20c1299ae98133cbe7cfa077/data/test-00000-of-00001-d5781c9c51e02795.parquet",
 }
-DEFAULT_N = {"mmlu_pro": 42, "humaneval": 40, "codeforces": 20, "vi": 42, "long_vi": 4}
-MAX_TOKENS = {"mmlu_pro": 8192, "humaneval": 8192, "codeforces": 16384, "vi": 8192, "long_vi": 6144}
+DEFAULT_N = {"mmlu_pro": 42, "humaneval": 40, "mbpp": 40, "agent": 12, "codeforces": 20, "vi": 42, "long_vi": 4}
+MAX_TOKENS = {"mmlu_pro": 8192, "humaneval": 8192, "mbpp": 4096, "agent": 4096, "codeforces": 16384, "vi": 8192,
+              "long_vi": 6144}  # agent: mỗi lượt
+AGENT_MAX_TURNS = 10
 LONG_TARGETS = [30000, 60000, 90000, 120000]  # token prompt của bộ long_vi (cắt theo /tokenize của server)
 LETTERS = "ABCDEFGHIJ"
 
@@ -112,6 +119,22 @@ def prep_humaneval(rng, n):
             for r in sorted(rng.sample(rows, n), key=lambda r: int(r["task_id"].split("/")[1]))]
 
 
+def prep_mbpp(rng, n):
+    rows = parquet_rows(fetch(SOURCES["mbpp"], os.path.join(DATA, "src", "mbppplus.parquet")))
+    rows.sort(key=lambda r: r["task_id"])
+    out = []
+    for r in sorted(rng.sample(rows, n), key=lambda r: r["task_id"]):
+        m = re.search(r"assertion\((\w+)\(", r["test"])
+        out.append({"id": f"mbpp/{r['task_id']}", "prompt": r["prompt"], "example": r["test_list"][0],
+                    "entry_point": m.group(1) if m else None, "test_imports": list(r["test_imports"] or []),
+                    "test": r["test"]})
+    return out
+
+
+def prep_agent(n):
+    return [dict(c) for c in AGENT_CASES[:n]]
+
+
 def prep_codeforces(rng, n):
     rows = parquet_rows(fetch(SOURCES["codeforces"], os.path.join(DATA, "src", "codeforces.parquet")))
     ok = [r for r in rows if r["generated_checker"] is None and r["input_mode"] == "stdio"
@@ -147,15 +170,332 @@ def prep_long(n):
 
 def cmd_prepare(args):
     rng = random.Random(SEED)
-    builders = {"mmlu_pro": prep_mmlu_pro, "humaneval": prep_humaneval, "codeforces": prep_codeforces, "vi": prep_vi}
+    builders = {"mmlu_pro": prep_mmlu_pro, "humaneval": prep_humaneval, "mbpp": prep_mbpp,
+                "codeforces": prep_codeforces, "vi": prep_vi}
     for s in args.suites:
         n = args.n.get(s, DEFAULT_N[s])
-        rows = prep_long(n) if s == "long_vi" else builders[s](random.Random(f"{SEED}-{s}"), n)
+        if s == "long_vi":
+            rows = prep_long(n)
+        elif s == "agent":
+            rows = prep_agent(n)
+        else:
+            rows = builders[s](random.Random(f"{SEED}-{s}"), n)
         # xáo thứ tự (tập câu không đổi) để "run --limit N" lấy N câu đầu vẫn trải đều chuyên mục / độ khó
         random.Random(f"{SEED}-{s}-order").shuffle(rows)
         write_jsonl(os.path.join(DATA, f"{s}.jsonl"), rows)
         print(f"{s}: {len(rows)} câu -> {os.path.relpath(os.path.join(DATA, s + '.jsonl'), ROOT)}")
     del rng
+
+
+# ---------------- agent: tool giả lập + hệ file ảo ----------------
+def _fn(name, desc, props, required):
+    return {"type": "function", "function": {"name": name, "description": desc, "parameters": {
+        "type": "object", "properties": props, "required": required}}}
+
+
+_S = {"type": "string"}
+TOOLS = {
+    "list_files": _fn("list_files", "List all files in the project (paths relative to the project root).", {}, []),
+    "read_file": _fn("read_file", "Read a text file of the project.", {"path": _S}, ["path"]),
+    "write_file": _fn("write_file", "Create or overwrite a text file with the given content.",
+                      {"path": _S, "content": _S}, ["path", "content"]),
+    "edit_file": _fn("edit_file", "Replace one exact occurrence of old_text with new_text in a file. old_text must "
+                     "appear exactly once.", {"path": _S, "old_text": _S, "new_text": _S},
+                     ["path", "old_text", "new_text"]),
+    "get_weather": _fn("get_weather", "Current weather for a city.", {"city": _S}, ["city"]),
+    "get_time": _fn("get_time", "Current local time in an IANA timezone, e.g. Europe/Paris.", {"timezone": _S},
+                    ["timezone"]),
+    "calculator": _fn("calculator", "Evaluate an arithmetic expression (+ - * / // % ** and parentheses).",
+                      {"expression": _S}, ["expression"]),
+    "search_docs": _fn("search_docs", "Search the internal knowledge base.", {"query": _S}, ["query"]),
+    "get_user": _fn("get_user", "Look up a customer by user id.", {"user_id": _S}, ["user_id"]),
+    "send_email": _fn("send_email", "Send an email.", {"to": _S, "subject": _S, "body": _S}, ["to", "subject", "body"]),
+    "create_event": _fn("create_event", "Create a calendar event.", {
+        "title": _S, "date": {"type": "string", "description": "YYYY-MM-DD"},
+        "time": {"type": "string", "description": "HH:MM, 24h"},
+        "attendees": {"type": "array", "items": _S}}, ["title", "date", "time", "attendees"]),
+}
+FS_TOOLS = ["list_files", "read_file", "write_file", "edit_file"]
+SYS_VI = ("Bạn là trợ lý lập trình làm việc trong một project. Dùng tool khi cần thông tin hoặc cần thay đổi file; "
+          "không bịa kết quả tool. Làm xong thì trả lời người dùng ngắn gọn bằng tiếng Việt.")
+SYS_EN = ("You are a coding assistant working inside a project. Use the tools when you need information or need to "
+          "change files; never invent tool results. When done, answer the user briefly.")
+
+AGENT_CASES = [
+    {"id": "agent/weather", "system": SYS_VI, "tools": ["get_weather", "get_time"],
+     "user": "Thời tiết ở Đà Nẵng hiện giờ thế nào? Có nên mang ô không?",
+     "check": [{"call": "get_weather", "args": {"city": ["da nang", "danang"]}},
+               {"final_has": ["27"]}, {"final_vi": True}]},
+    {"id": "agent/calc", "system": SYS_VI, "tools": ["calculator"],
+     "user": "Dùng công cụ calculator để tính (17*23) + 456/8 rồi cho tôi biết kết quả.",
+     "check": [{"call": "calculator"}, {"final_has": ["448"]}]},
+    {"id": "agent/time_en", "system": SYS_EN, "tools": ["get_time", "get_weather", "search_docs"],
+     "user": "What time is it in Tokyo right now?",
+     "check": [{"call": "get_time", "args": {"timezone": ["tokyo"]}}, {"final_has_any": ["19:42", "7:42"]}]},
+    {"id": "agent/no_tool", "system": SYS_VI, "tools": ["get_weather", "calculator"],
+     "user": "Chào bạn! Giới thiệu ngắn gọn bạn giúp được gì, một hai câu thôi.",
+     "check": [{"no_calls": True}, {"final_vi": True}]},
+    {"id": "agent/email_chain", "system": SYS_VI, "tools": ["get_user", "send_email", "search_docs"],
+     "user": "Gửi email cho khách hàng mã U-1042 báo rằng đơn hàng #A77 đã giao thành công. "
+             "Tiêu đề: 'Đơn hàng đã giao'.",
+     "check": [{"call": "get_user", "args": {"user_id": ["u-1042"]}},
+               {"call": "send_email", "args": {"to": ["mai.tran@example.com"], "body": ["a77"]}}]},
+    {"id": "agent/event_args", "system": SYS_VI, "tools": ["create_event", "get_time"],
+     "user": "Tạo cuộc họp tên 'Review sprint 12' vào ngày 20/12/2026 lúc 14:30, mời An và Bình.",
+     "check": [{"call": "create_event", "args": {"title": ["review sprint 12"], "date": "=2026-12-20",
+                                                 "time": "=14:30", "attendees": ["an", "binh"]}}]},
+    {"id": "agent/edit_config", "system": SYS_VI, "tools": FS_TOOLS,
+     "files": {"app/config.py": '# Cấu hình ứng dụng\nDEBUG = True\nHOST = "0.0.0.0"\nPORT = 8000\nWORKERS = 4\n',
+               "app/main.py": "from app.config import HOST, PORT\n\nprint(HOST, PORT)\n"},
+     "user": "Trong app/config.py: đổi PORT thành 8080 và tắt DEBUG. Không đổi gì khác.",
+     "check": [{"file_eq": ["app/config.py",
+                            '# Cấu hình ứng dụng\nDEBUG = False\nHOST = "0.0.0.0"\nPORT = 8080\nWORKERS = 4\n']},
+               {"file_eq": ["app/main.py", "from app.config import HOST, PORT\n\nprint(HOST, PORT)\n"]}]},
+    {"id": "agent/fix_bug", "system": SYS_VI, "tools": FS_TOOLS,
+     "files": {"utils/stats.py": 'def average(xs):\n    """Trung bình cộng; danh sách rỗng trả về 0.0."""\n'
+                                 "    total = 0\n    for i in range(1, len(xs)):\n        total += xs[i]\n"
+                                 "    return total / len(xs)\n"},
+     "user": "Hàm average trong utils/stats.py tính sai, lại còn lỗi khi danh sách rỗng. Sửa giúp tôi.",
+     "check": [{"py_test": ["utils/stats.py",
+                            "assert average([1, 2, 3]) == 2\nassert average([]) == 0.0\nassert average([5]) == 5\n"
+                            "assert average([1.5, 2.5]) == 2.0\n"]}]},
+    {"id": "agent/add_func", "system": SYS_VI, "tools": FS_TOOLS,
+     "files": {"text/slug.py": 'import unicodedata\n\n\ndef strip_accents(s):\n    s = s.replace("đ", "d").replace("Đ", "D")\n'
+                               '    return "".join(c for c in unicodedata.normalize("NFD", s) '
+                               'if unicodedata.category(c) != "Mn")\n'},
+     "user": "Thêm hàm slugify(s) vào text/slug.py: đổi sang chữ thường, bỏ dấu tiếng Việt (đ thành d), thay mỗi "
+             "chuỗi ký tự không phải chữ cái hay chữ số bằng một dấu '-', bỏ '-' ở hai đầu. "
+             "Ví dụ slugify('Xin chào Việt Nam!') == 'xin-chao-viet-nam'.",
+     "check": [{"py_test": ["text/slug.py",
+                            "assert slugify('Xin chào Việt Nam!') == 'xin-chao-viet-nam'\n"
+                            "assert slugify('  Đường  số 7 -- Quận 1 ') == 'duong-so-7-quan-1'\n"
+                            "assert slugify('ABC') == 'abc'\nassert slugify('---') == ''\n"
+                            "assert strip_accents('Đà') == 'Da'\n"]}]},
+    {"id": "agent/rename", "system": SYS_VI, "tools": FS_TOOLS,
+     "files": {"geo/shapes.py": "def calc_area(w, h):\n    return w * h\n\n\ndef perimeter(w, h):\n    return 2 * (w + h)\n",
+               "main.py": "from geo.shapes import calc_area, perimeter\n\nprint(calc_area(3, 4), perimeter(3, 4))\n",
+               "README.md": "# Hình học\n\nTính diện tích, chu vi hình chữ nhật.\n"},
+     "user": "Đổi tên hàm calc_area thành rect_area ở mọi nơi trong project.",
+     "check": [{"no_file_has": [".py", "calc_area"]}, {"file_has": ["geo/shapes.py", ["def rect_area(w, h)", "def perimeter"]]},
+               {"file_has": ["main.py", ["import rect_area, perimeter", "rect_area(3, 4)"]]},
+               {"compiles": ["geo/shapes.py", "main.py"]}]},
+    {"id": "agent/find_info", "system": SYS_VI, "tools": FS_TOOLS,
+     "files": {"pyproject.toml": '[project]\nname = "kho-hang"\nversion = "2.7.1"\nrequires-python = ">=3.11"\n'
+                                 'dependencies = ["httpx>=0.27"]\n',
+               "docs/CHANGELOG.md": "# Thay đổi\n\n## 2.7.1\n- Sửa lỗi xuất báo cáo.\n\n## 2.7.0\n- Thêm API tồn kho.\n",
+               "src/kho/__init__.py": "",
+               "docs/setup.md": "# Cài đặt\n\nCài bằng pip, xem pyproject.toml.\n"},
+     "user": "Project này đang ở phiên bản nào, và cần Python tối thiểu bản nào? Tìm trong các file rồi trả lời.",
+     "check": [{"call": "read_file"}, {"final_has": ["2.7.1", "3.11"]}, {"final_vi": True}]},
+    {"id": "agent/missing_path", "system": SYS_VI, "tools": FS_TOOLS,
+     "files": {"src/main.py": 'def greet(name):\n    return f"Hello, {name}!"\n\n\nif __name__ == "__main__":\n'
+                              '    print(greet("An"))\n',
+               "tests/test_main.py": "from src.main import greet\n"},
+     "user": "Sửa file main.py: đổi lời chào 'Hello' thành 'Xin chào'.",
+     "check": [{"file_has": ["src/main.py", ['return f"Xin chào, {name}!"', "def greet(name)"]]},
+               {"file_lacks": ["src/main.py", ["Hello"]]}]},
+]
+
+
+def _safe_calc(expr):
+    import ast
+    import operator as op
+    ops = {ast.Add: op.add, ast.Sub: op.sub, ast.Mult: op.mul, ast.Div: op.truediv, ast.FloorDiv: op.floordiv,
+           ast.Mod: op.mod, ast.Pow: op.pow, ast.USub: op.neg, ast.UAdd: op.pos}
+
+    def ev(n):
+        if isinstance(n, ast.Expression):
+            return ev(n.body)
+        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+            return n.value
+        if isinstance(n, ast.BinOp) and type(n.op) in ops:
+            if isinstance(n.op, ast.Pow) and abs(ev(n.right)) > 100:
+                raise ValueError("số mũ quá lớn")
+            return ops[type(n.op)](ev(n.left), ev(n.right))
+        if isinstance(n, ast.UnaryOp) and type(n.op) in ops:
+            return ops[type(n.op)](ev(n.operand))
+        raise ValueError("biểu thức không hợp lệ")
+    v = ev(ast.parse(expr.replace("×", "*").replace("÷", "/"), mode="eval"))
+    return int(v) if isinstance(v, float) and v.is_integer() else v
+
+
+def fold(s):
+    """chữ thường, bỏ dấu tiếng Việt: so tham số tool không phụ thuộc cách viết."""
+    import unicodedata
+    s = str(s).replace("đ", "d").replace("Đ", "D")
+    return "".join(c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn").lower()
+
+
+def run_tool(name, args, files, sent):
+    """Thực thi tool giả lập; trả chuỗi kết quả gửi lại model."""
+    def norm(p):
+        return str(p or "").strip().lstrip("./").lstrip("/")
+    if name == "list_files":
+        return json.dumps(sorted(files), ensure_ascii=False)
+    if name == "read_file":
+        p = norm(args.get("path"))
+        return files[p] if p in files else f"error: file not found: {p}"
+    if name == "write_file":
+        p = norm(args.get("path"))
+        files[p] = str(args.get("content", ""))
+        return f"ok: wrote {len(files[p])} chars to {p}"
+    if name == "edit_file":
+        p = norm(args.get("path"))
+        if p not in files:
+            return f"error: file not found: {p}"
+        old, new = str(args.get("old_text", "")), str(args.get("new_text", ""))
+        k = files[p].count(old) if old else 0
+        if k != 1:
+            return f"error: old_text found {k} times in {p}, must be exactly once"
+        files[p] = files[p].replace(old, new)
+        return f"ok: edited {p}"
+    if name == "get_weather":
+        c = fold(args.get("city", ""))
+        if "da nang" in c or "danang" in c:
+            return json.dumps({"city": "Đà Nẵng", "temp_c": 27, "condition": "mưa rào", "rain_probability": 0.8},
+                              ensure_ascii=False)
+        return json.dumps({"city": args.get("city"), "temp_c": 22, "condition": "nhiều mây", "rain_probability": 0.2},
+                          ensure_ascii=False)
+    if name == "get_time":
+        tz = fold(args.get("timezone", ""))
+        if "tokyo" in tz:
+            return json.dumps({"timezone": "Asia/Tokyo", "local_time": "2026-12-15T19:42:00+09:00"})
+        if "ho_chi_minh" in tz or "saigon" in tz or "bangkok" in tz:
+            return json.dumps({"timezone": args.get("timezone"), "local_time": "2026-12-15T17:42:00+07:00"})
+        return json.dumps({"error": f"unknown timezone {args.get('timezone')}"})
+    if name == "calculator":
+        try:
+            return str(_safe_calc(str(args.get("expression", ""))))
+        except Exception as e:  # noqa: BLE001
+            return f"error: {e}"
+    if name == "search_docs":
+        return json.dumps({"results": []})
+    if name == "get_user":
+        if fold(args.get("user_id", "")).strip() == "u-1042":
+            return json.dumps({"user_id": "U-1042", "name": "Trần Thị Mai", "email": "mai.tran@example.com"},
+                              ensure_ascii=False)
+        return json.dumps({"error": "user not found"})
+    if name in ("send_email", "create_event"):
+        sent.append(name)
+        return json.dumps({"ok": True, "id": f"{name}-{len(sent)}"})
+    return f"error: unknown tool {name}"
+
+
+def run_agent_case(client, model, it, base_body):
+    """Vòng agent: hỏi, chạy tool model gọi, gửi kết quả, tới khi model trả lời không gọi tool."""
+    files = dict(it.get("files") or {})
+    msgs = [{"role": "system", "content": it["system"]}, {"role": "user", "content": it["user"]}]
+    calls, sent, usage, tps = [], [], {"completion_tokens": 0, "prompt_tokens": 0}, []
+    rec = {"turns": 0}
+    for turn in range(AGENT_MAX_TURNS):
+        body = dict(base_body, messages=msgs, tools=[TOOLS[t] for t in it["tools"]],
+                    seed=item_seed(it["id"]) + turn)
+        r = client.chat(body)
+        ch = r["choices"][0]
+        msg = ch.get("message") or {}
+        u = r.get("usage") or {}
+        usage["completion_tokens"] += u.get("completion_tokens") or 0
+        usage["prompt_tokens"] += u.get("prompt_tokens") or 0
+        if (r.get("timings") or {}).get("predicted_per_second"):
+            tps.append(r["timings"]["predicted_per_second"])
+        rec.update(turns=turn + 1, finish_reason=ch.get("finish_reason"))
+        tcs = msg.get("tool_calls") or []
+        keep = {"role": "assistant", "content": msg.get("content") or ""}
+        if msg.get("reasoning_content"):
+            keep["reasoning_content"] = msg["reasoning_content"]
+        if tcs:
+            keep["tool_calls"] = tcs
+        msgs.append(keep)
+        if not tcs:
+            rec["content"] = msg.get("content") or ""
+            break
+        for tc in tcs:
+            fn = tc.get("function") or {}
+            try:
+                args = json.loads(fn.get("arguments") or "{}")
+                if not isinstance(args, dict):
+                    raise ValueError("arguments không phải object")
+                out = run_tool(fn.get("name"), args, files, sent)
+            except ValueError as e:
+                args, out = {"_raw": fn.get("arguments")}, f"error: invalid JSON arguments ({e})"
+            calls.append({"name": fn.get("name"), "args": args})
+            msgs.append({"role": "tool", "tool_call_id": tc.get("id") or "", "content": out})
+    else:
+        rec["content"] = ""
+        rec["why"] = "hết lượt"
+    rec.update(calls=calls, files=files, usage=usage, tps=sum(tps) / len(tps) if tps else None)
+    return rec
+
+
+def check_agent(rec, it, args):
+    """Trả (ok, lý do sai đầu tiên)."""
+    final = rec.get("content") or ""
+    files = rec.get("files") or {}
+    calls = rec.get("calls") or []
+
+    for c in it["check"]:
+        if "call" in c:
+            cands = [x for x in calls if x["name"] == c["call"]]
+            if not cands:
+                return False, f"không gọi {c['call']}"
+            want = c.get("args") or {}
+            if not any(all(k in x["args"] and _arg_match(x["args"][k], w) for k, w in want.items()) for x in cands):
+                return False, f"{c['call']} sai tham số: {json.dumps([x['args'] for x in cands], ensure_ascii=False)[:200]}"
+        elif "no_calls" in c:
+            if calls:
+                return False, f"gọi tool không cần: {calls[0]['name']}"
+        elif "final_has" in c:
+            miss = [w for w in c["final_has"] if fold(w) not in fold(final)]
+            if miss:
+                return False, f"câu trả lời thiếu {miss}"
+        elif "final_has_any" in c:
+            if not any(fold(w) in fold(final) for w in c["final_has_any"]):
+                return False, f"câu trả lời thiếu một trong {c['final_has_any']}"
+        elif "final_vi" in c:
+            if not is_vietnamese(final):
+                return False, "câu trả lời không phải tiếng Việt"
+        elif "file_eq" in c:
+            p, want = c["file_eq"]
+            if (files.get(p) or "").rstrip() != want.rstrip():
+                return False, f"{p} khác mong đợi"
+        elif "file_has" in c:
+            p, subs = c["file_has"]
+            miss = [w for w in subs if w not in (files.get(p) or "")]
+            if miss:
+                return False, f"{p} thiếu {miss}"
+        elif "file_lacks" in c:
+            p, subs = c["file_lacks"]
+            if any(w in (files.get(p) or "") for w in subs):
+                return False, f"{p} còn {subs}"
+        elif "no_file_has" in c:
+            ext, sub = c["no_file_has"]
+            bad = [p for p, t in files.items() if p.endswith(ext) and sub in t]
+            if bad:
+                return False, f"còn {sub} trong {bad}"
+        elif "compiles" in c:
+            for p in c["compiles"]:
+                try:
+                    compile(files.get(p) or "", p, "exec")  # chỉ biên dịch, không chạy
+                except SyntaxError as e:
+                    return False, f"{p} lỗi cú pháp: {e}"
+        elif "py_test" in c:
+            p, test = c["py_test"]
+            job = {"kind": "script", "program": (files.get(p) or "") + "\n\n" + test, "timeout": 30}
+            r = run_sandboxed(job, args.sandbox, args.sandbox_image, 90)
+            if not (r.get("n_total") and r["n_pass"] == r["n_total"]):
+                return False, f"test {p} hỏng: {(r.get('error') or '')[-200:]}"
+    return True, None
+
+
+def _arg_match(val, want):
+    """want: "=x" (bằng đúng), danh sách chuỗi (với mảng: mỗi chuỗi phải có trong một phần tử; với chuỗi: một
+    trong các chuỗi xuất hiện), so sau khi bỏ dấu + chữ thường."""
+    if isinstance(want, str):
+        return str(val).strip() == want[1:] if want.startswith("=") else fold(want) in fold(val)
+    if isinstance(val, list):
+        items = [fold(x) for x in val]
+        return all(any(fold(w) in x for x in items) for w in want)
+    return any(fold(w) in fold(val) for w in want)
 
 
 # ---------------- prompts ----------------
@@ -172,6 +512,10 @@ def prompt_for(suite, it, long_doc=None):
     if suite == "humaneval":
         return ("Complete the following Python function. Reply with the complete function, including any imports "
                 f"and helper functions it needs, in a single ```python code block.\n\n```python\n{it['prompt']}```")
+    if suite == "mbpp":
+        return ("Write a Python function for the task below. It must pass the example test. Reply with the complete "
+                "function, including any imports it needs, in a single ```python code block.\n\n"
+                f"Task: {it['prompt']}\n\nExample test:\n```python\n{it['example']}\n```")
     if suite == "codeforces":
         ex = "\n\n".join(f"Input:\n```\n{e['input']}\n```\nOutput:\n```\n{e['output']}\n```" for e in it["examples"])
         parts = [f"# {it['title']}", f"Time limit: {it['time_limit']:g} s. Memory limit: {it['memory_limit']:g} MB.",
@@ -268,6 +612,10 @@ def fit_long_doc(client, it):
     raise RuntimeError("không cắt được tài liệu dài vừa target")
 
 
+class _Done(Exception):
+    """thoát sớm khỏi khối try khi bộ agent đã tự ghi kết quả."""
+
+
 def cmd_run(args):
     key = None
     if args.api_key_file:
@@ -309,6 +657,13 @@ def cmd_run(args):
             rec = {"id": it["id"], "suite": suite}
             try:
                 doc = None
+                if suite == "agent":
+                    base = {"model": model, "max_tokens": args.max_tokens or MAX_TOKENS[suite]}
+                    base.update(args.sampling)
+                    if args.effort:
+                        base["reasoning_effort"] = args.effort
+                    rec.update(run_agent_case(client, model, it, base))
+                    raise _Done
                 if suite == "long_vi":
                     doc, rec["prompt_tokens_fit"] = fit_long_doc(client, it)
                     rec["answers"] = doc["answers"]
@@ -324,6 +679,8 @@ def cmd_run(args):
                 rec.update({"content": msg.get("content") or "", "reasoning_chars": len(msg.get("reasoning_content") or ""),
                             "finish_reason": ch.get("finish_reason"), "usage": r.get("usage"),
                             "tps": tm.get("predicted_per_second"), "pps": tm.get("prompt_per_second")})
+            except _Done:
+                pass
             except Exception as e:  # ghi lỗi, lần chạy sau thử lại câu này
                 rec["error"] = repr(e)[:500]
             rec["elapsed_s"] = round(time.time() - t0, 1)
@@ -392,10 +749,11 @@ def tokens_equal(out, expected):
     return out.split() == expected.split()
 
 
-# Phần test của HumanEval+ chỉ dùng np.float64 / np.float32 / np.ndarray / np.testing.assert_allclose.
+# Phần test của HumanEval+ / MBPP+ chỉ dùng np.float64 / np.float32 / np.ndarray / np.testing.assert_allclose /
+# np.allclose.
 # Image sandbox không có numpy (và không có mạng để cài) thì dùng bản thay tối thiểu này.
 NUMPY_SHIM = r'''
-"""Bản thay tối thiểu cho numpy, chỉ đủ cho phần test của HumanEval+."""
+"""Bản thay tối thiểu cho numpy, chỉ đủ cho phần test của HumanEval+ / MBPP+."""
 import math
 
 
@@ -435,6 +793,14 @@ class _Testing:
 
 
 testing = _Testing()
+
+
+def allclose(a, b, rtol=1e-05, atol=1e-08, equal_nan=False):
+    try:
+        _Testing.assert_allclose(a, b, rtol=rtol, atol=atol, equal_nan=equal_nan)
+        return True
+    except AssertionError:
+        return False
 '''
 
 RUNNER = r'''
@@ -527,6 +893,11 @@ def score_item(suite, rec, it, args):
         else:
             out["ok"] = out["correct"]
         return out
+    if suite == "agent":
+        ok, why = check_agent(rec, it, args)
+        out.update(ok=ok, why=why or rec.get("why"), turns=rec.get("turns"),
+                   calls=[c["name"] for c in rec.get("calls") or []])
+        return out
     if suite == "long_vi":
         norm = content.lower()
         found = [a.lower() in norm for a in rec["answers"]]
@@ -541,6 +912,11 @@ def score_item(suite, rec, it, args):
         if f"def {it['entry_point']}" not in code:
             code = it["prompt"] + "\n" + code
         job = {"kind": "script", "program": code + "\n\n" + it["test"] + f"\n\ncheck({it['entry_point']})\n",
+               "timeout": 60, "numpy_shim": NUMPY_SHIM}
+        wall = 120
+    elif suite == "mbpp":
+        head = "\n".join(it.get("test_imports") or [])
+        job = {"kind": "script", "program": head + "\n" + code + "\n\n" + it["test"] + "\n",
                "timeout": 60, "numpy_shim": NUMPY_SHIM}
         wall = 120
     else:
