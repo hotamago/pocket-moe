@@ -1,0 +1,67 @@
+# Chạy model như một dịch vụ tự khởi động lại (Linux + NVIDIA Container Toolkit). Xem README.md mục Docker.
+#
+#   bash scripts/download.sh --docker     # llama.cpp + model + gói cho image, kiểm SHA-256
+#   cp config.example.env config.env && chmod 600 config.env   # sửa theo máy
+#   docker compose up -d --build
+#
+# Chỉ proxy (hoặc llama-server nếu PROXY=0) được publish, mặc định trên loopback của máy chủ.
+name: pocket-moe
+
+services:
+  llm:
+    image: ${IMAGE:-pocket-moe:local}
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    restart: unless-stopped
+    init: true
+    gpus: all
+    ulimits:
+      memlock: -1
+    volumes:
+      - type: bind
+        source: ${MODELS_HOST_DIR:-./models}
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./config.env
+        target: /config/config.env
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "${BIND:-127.0.0.1}:${PUBLIC_PORT:-8080}:8080"
+    labels:
+      pocket-moe.autoheal: "true"
+    healthcheck:
+      # đi qua proxy tới llama-server, nên "healthy" nghĩa là cả chuỗi trả lời; /health không cần API key
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      # nạp model nguội từ đĩa có thể mất vài phút; trong thời gian này lỗi không bị tính
+      start_period: 600s
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }
+
+  # Docker tự chạy lại container đã thoát, nhưng không đụng tới container bị treo.
+  # autoheal khởi động lại container chuyển sang "unhealthy", chỉ những container có nhãn
+  # pocket-moe.autoheal=true (dịch vụ llm ở trên), không đụng container nào khác trên máy.
+  autoheal:
+    image: willfarrell/autoheal:1.2.0
+    restart: unless-stopped
+    network_mode: none
+    environment:
+      AUTOHEAL_CONTAINER_LABEL: pocket-moe.autoheal
+      AUTOHEAL_INTERVAL: "10"
+      AUTOHEAL_START_PERIOD: "60"
+      AUTOHEAL_DEFAULT_STOP_TIMEOUT: "30"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }

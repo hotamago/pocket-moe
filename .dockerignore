@@ -1,0 +1,8 @@
+# Build context chỉ cần bin/, scripts/, docker/, config.example.env và gói .deb trong downloads/
+*
+!bin/
+!scripts/
+!docker/
+!config.example.env
+!downloads/*.deb
+scripts/__pycache__
