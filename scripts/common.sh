@@ -1,0 +1,111 @@
+# Hàm dùng chung cho download.sh và run.sh. Chỉ source, không chạy trực tiếp.
+# Quy tắc đọc config phải giống hệt scripts/run.ps1 (tests/test_config.py kiểm tra điều này).
+
+Q4_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LLAMA_TAG="b13269"
+HF_REPO="AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF"
+HF_REV="4facfd43a2c7e86ceca5197a7a20f86cee0939b5"
+
+die() { echo "[LỖI] $*" >&2; exit 1; }
+
+q4_os() {
+    case "$(uname -s)" in
+        Linux) echo linux ;;
+        MINGW*|MSYS*|CYGWIN*) echo windows ;;
+        *) echo "unsupported-$(uname -s)" ;;
+    esac
+}
+
+CONFIG_KEYS=()
+
+# _cfg_parse FILE ALLOW_NEW: đọc KEY=VALUE vào biến CFG_<KEY>. ALLOW_NEW=1 chỉ với file mẫu.
+_cfg_parse() {
+    local file="$1" allow_new="$2" n=0 line key val
+    [ -f "$file" ] || die "không thấy file config: $file"
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        line="${line%$'\r'}"
+        line="$(printf '%s' "$line" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+        [ -z "$line" ] && continue
+        case "$line" in \#*) continue ;; esac
+        [[ "$line" =~ ^([A-Z_][A-Z0-9_]*)=(.*)$ ]] || die "$file dòng $n: không đúng dạng KEY=VALUE"
+        key="${BASH_REMATCH[1]}"
+        val="$(printf '%s' "${BASH_REMATCH[2]}" | sed -E 's/[[:space:]]+#.*$//; s/^[[:space:]]+//; s/[[:space:]]+$//')"
+        if [[ "$val" =~ ^\"(.*)\"$ ]] || [[ "$val" =~ ^\'(.*)\'$ ]]; then val="${BASH_REMATCH[1]}"; fi
+        if [ "$allow_new" = 1 ]; then
+            [[ " ${CONFIG_KEYS[*]} " == *" $key "* ]] || CONFIG_KEYS+=("$key")
+        elif [[ " ${CONFIG_KEYS[*]} " != *" $key "* ]]; then
+            die "$file dòng $n: khoá lạ '$key' (xem config.example.env)"
+        fi
+        printf -v "CFG_$key" '%s' "$val"
+    done < "$file"
+}
+
+_need_int() { [[ "${!1}" =~ ^[0-9]+$ ]] || die "$2 phải là số nguyên không âm, đang là '${!1}'"; }
+_need_bool() { [[ "${!1}" =~ ^[01]$ ]] || die "$2 phải là 0 hoặc 1, đang là '${!1}'"; }
+
+# load_config [FILE]: mặc định từ config.example.env, rồi FILE (hoặc config.env nếu có) ghi đè.
+load_config() {
+    local user_cfg="${1:-}"
+    _cfg_parse "$Q4_ROOT/config.example.env" 1
+    if [ -z "$user_cfg" ] && [ -f "$Q4_ROOT/config.env" ]; then user_cfg="$Q4_ROOT/config.env"; fi
+    if [ -n "$user_cfg" ]; then _cfg_parse "$user_cfg" 0; fi
+    CONFIG_FILE="${user_cfg:-$Q4_ROOT/config.example.env}"
+    local k
+    for k in CTX CPU_MOE_LAYERS MOE_CACHE_MIB GPU_LAYERS MTP_N_MAX PARALLEL PORT INTERNAL_PORT; do _need_int "CFG_$k" "$k"; done
+    for k in LORA MMPROJ MMPROJ_OFFLOAD PROXY; do _need_bool "CFG_$k" "$k"; done
+    if [ -n "$CFG_THREADS" ]; then _need_int CFG_THREADS THREADS; fi
+    case "$CFG_KV_TYPE" in f16|bf16|q8_0|q5_1|q5_0|q4_1|q4_0|iq4_nl) ;; *) die "KV_TYPE lạ: $CFG_KV_TYPE" ;; esac
+    case "$CFG_LOAD_MODE" in none|mmap|mlock|mmap+mlock|dio) ;; *) die "LOAD_MODE lạ: $CFG_LOAD_MODE" ;; esac
+    model_file "$CFG_QUANT" >/dev/null || die "QUANT lạ: $CFG_QUANT (xem scripts/models.tsv)"
+}
+
+# model_files KIND: in mọi file của KIND theo thứ tự (cột 2 của models.tsv)
+model_files() { awk -F'\t' -v k="$1" '$0 !~ /^#/ && $1 == k { print $2 }' "$Q4_ROOT/scripts/models.tsv"; }
+model_file() { local f; f="$(model_files "$1" | head -n 1)"; [ -n "$f" ] && echo "$f"; }
+
+# Đường dẫn tương đối giữ nguyên (server chạy với thư mục làm việc là gốc repo), dấu "/" dùng được cả trên Windows.
+join_path() { local d="$1"; while [[ "$d" == */ || "$d" == *\\ ]]; do d="${d%?}"; done; echo "$d/$2"; }
+
+server_bin() {
+    local exe=""
+    [ "$(q4_os)" = windows ] && exe=".exe"
+    join_path "$CFG_BIN_DIR" "llama-server$exe"
+}
+
+# build_server_args [cờ thêm...]: điền mảng SERVER_ARGS
+build_server_args() {
+    local host port extra=()
+    if [ "$CFG_PROXY" = 1 ]; then host=127.0.0.1; port="$CFG_INTERNAL_PORT"; else host="$CFG_HOST"; port="$CFG_PORT"; fi
+    SERVER_ARGS=(-m "$(join_path "$CFG_MODELS_DIR" "$(model_file "$CFG_QUANT")")")
+    if [ "$CFG_MMPROJ" = 1 ]; then
+        SERVER_ARGS+=(--mmproj "$(join_path "$CFG_MODELS_DIR" "$(model_file mmproj-F16)")")
+        if [ "$CFG_MMPROJ_OFFLOAD" = 0 ]; then SERVER_ARGS+=(--no-mmproj-offload); fi
+    fi
+    if [ "$CFG_LORA" = 1 ]; then SERVER_ARGS+=(--lora "$(join_path "$CFG_MODELS_DIR" "$(model_file lora-repair)")"); fi
+    SERVER_ARGS+=(--host "$host" --port "$port" --alias "$CFG_ALIAS" -np "$CFG_PARALLEL" -c "$CFG_CTX"
+                  -fa on --jinja -ngl "$CFG_GPU_LAYERS" --n-cpu-moe "$CFG_CPU_MOE_LAYERS")
+    if [ "$CFG_MOE_CACHE_MIB" -gt 0 ]; then SERVER_ARGS+=(--moe-cache-mib "$CFG_MOE_CACHE_MIB"); fi
+    SERVER_ARGS+=(--load-mode "$CFG_LOAD_MODE" --lazy-mode on -ot per_layer_token_embd=CPU
+                  -ctk "$CFG_KV_TYPE" -ctv "$CFG_KV_TYPE")
+    if [ -n "$CFG_THREADS" ]; then SERVER_ARGS+=(-t "$CFG_THREADS"); fi
+    SERVER_ARGS+=(--temp "$CFG_TEMP" --top-p "$CFG_TOP_P" --top-k "$CFG_TOP_K" --min-p "$CFG_MIN_P")
+    if [ "$CFG_MTP_N_MAX" -gt 0 ]; then SERVER_ARGS+=(--spec-type draft-mtp --spec-draft-n-max "$CFG_MTP_N_MAX"); fi
+    if [ -n "$CFG_EXTRA_ARGS" ]; then read -r -a extra <<< "$CFG_EXTRA_ARGS"; SERVER_ARGS+=("${extra[@]}"); fi
+    SERVER_ARGS+=("$@")
+}
+
+# python_cmd: in đường dẫn Python >= 3.8 dùng được
+python_cmd() {
+    local c
+    for c in ${CFG_PYTHON:+"$CFG_PYTHON"} python3 python; do
+        if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' >/dev/null 2>&1; then
+            echo "$c"; return 0
+        fi
+    done
+    return 1
+}
+
+port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+
+is_loopback() { case "$1" in 127.*|localhost|::1) return 0 ;; *) return 1 ;; esac; }

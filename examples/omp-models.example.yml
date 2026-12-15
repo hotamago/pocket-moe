@@ -1,0 +1,27 @@
+# Thêm vào ~/.omp/agent/models.yml (mục providers). Đổi baseUrl theo nơi chạy server:
+#   cùng máy: http://127.0.0.1:8080/v1
+#   từ WSL2 (mạng NAT) gọi server trên Windows: http://<IP gateway, xem `ip route | grep default`>:8080/v1
+#   server khác: http://<host>:8080/v1 và apiKey = API_KEY trong config.env của server
+# Dùng mặc định: trong ~/.omp/agent/config.yml đặt modelRoles.default: qwen4-local/qwen4-35b-a3b
+providers:
+  qwen4-local:
+    baseUrl: http://127.0.0.1:8080/v1
+    apiKey: local
+    api: openai-completions
+    models:
+      - id: qwen4-35b-a3b
+        name: Qwen4-35B-A3B Uncensored (Local)
+        contextWindow: 96000          # = CTX trong config.env
+        omitMaxOutputTokens: true
+        reasoning: true
+        thinking:
+          mode: effort
+          efforts:                    # chat template chỉ nhận xhigh / high / low / off
+            - low
+            - high
+            - xhigh
+          defaultLevel: high
+        input:
+          - text
+          - image                     # cần MMPROJ=1 và PROXY=1
+        imageInputDecoder: stb

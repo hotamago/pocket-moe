@@ -1,0 +1,15 @@
+# Bản build llama.cpp đã kiểm: b13269 (commit 467be7e230bcba3ba9464fd6b3e594b3c6ed1beb), chỉ x64.
+# Mã băm lấy từ trường digest của GitHub release.
+# os	backend	file	size_bytes	sha256
+linux	cuda-13.5	llama-b13269-bin-ubuntu-cuda-13.5-x64.tar.gz	247255688	c28e12ccb2ba29a8f797a269fde6b51bf411c561245f4f285fa4869b58301e36
+linux	cuda-13.5	cudart-llama-b13269-bin-ubuntu-cuda-13.5-x64.tar.gz	444078803	27e8e8ee94e6d39e2b26dfcfe43838c6094b74b52f92b144870d35cc40f5e5a6
+linux	cuda-12.8	llama-b13269-bin-ubuntu-cuda-12.8-x64.tar.gz	253495183	ae51d5135440cf6f2030bb29013586048ae3d5b62f188456bdbfaa243b8af486
+linux	cuda-12.8	cudart-llama-b13269-bin-ubuntu-cuda-12.8-x64.tar.gz	594379620	089520ae3a1c8b49987f1d00cda51dfbafdf367b499212a474efb080c4ecccdd
+linux	vulkan	llama-b13269-bin-ubuntu-vulkan-x64.tar.gz	28712795	465c994ed7210f3ed7ab4d79e7469e60dca1adb2bb48bbdb3cc7605629699ebc
+linux	cpu	llama-b13269-bin-ubuntu-x64.tar.gz	24235618	b959b714177c61bd86e0bb227c930513e592ca2d27b84b35dbc81bf879e02bd4
+windows	cuda-13.5	llama-b13269-bin-win-cuda-13.5-x64.zip	249168114	7a5ccd3a7567f2d49ba5d9bc312e6a170e07185bf3ca5afd9001f863e8471772
+windows	cuda-13.5	cudart-llama-bin-win-cuda-13.5-x64.zip	426314199	c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba
+windows	cuda-12.4	llama-b13269-bin-win-cuda-12.4-x64.zip	410465320	ed10ef113d381b33a4aa66efdfacf762e43c47030b986d100893683ac771887b
+windows	cuda-12.4	cudart-llama-bin-win-cuda-12.4-x64.zip	391443627	8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6
+windows	vulkan	llama-b13269-bin-win-vulkan-x64.zip	30464111	54d8616d3d0578d1244d015a2a8c3402da8acff10c6e5be25f439ba4f4ff48d9
+windows	cpu	llama-b13269-bin-win-cpu-x64.zip	27236400	a3e2427a5b3ad338328836e5a1567b3b93a0ac03a80551a3dc129255c45e5a8a

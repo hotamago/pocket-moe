@@ -1,0 +1,10 @@
+# file lớn tải về
+/bin/
+/models/
+/downloads/
+# cấu hình riêng từng máy (có thể chứa API_KEY)
+/config.env
+# kết quả đo
+/results/
+__pycache__/
+*.part
