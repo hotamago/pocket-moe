@@ -71,10 +71,10 @@ SERVER_PID=$!
 echo "[run] đang nạp model..."
 for _ in $(seq 1 900); do
     kill -0 "$SERVER_PID" 2>/dev/null || { wait "$SERVER_PID" || true; die "llama-server thoát khi đang nạp (xem log ở trên)"; }
-    if curl -sf -o /dev/null "http://127.0.0.1:$server_port/health"; then break; fi
+    if health_ok "$server_port"; then break; fi
     sleep 1
 done
-curl -sf -o /dev/null "http://127.0.0.1:$server_port/health" || die "hết giờ chờ llama-server"
+health_ok "$server_port" || die "hết giờ chờ llama-server"
 echo "[run] llama-server sẵn sàng"
 
 if [ "$CFG_PROXY" = 1 ]; then

@@ -108,4 +108,14 @@ python_cmd() {
 
 port_busy() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 
+# health_ok PORT: GET /health ở 127.0.0.1:PORT trả 200. Chỉ dùng bash (image Docker không có curl).
+health_ok() {
+    (
+        exec 3<>"/dev/tcp/127.0.0.1/$1" || exit 1
+        printf 'GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' >&3
+        IFS= read -r -t 10 line <&3 || exit 1
+        [[ "$line" == HTTP/*" 200"* ]]
+    ) 2>/dev/null
+}
+
 is_loopback() { case "$1" in 127.*|localhost|::1) return 0 ;; *) return 1 ;; esac; }
