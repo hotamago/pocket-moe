@@ -151,6 +151,8 @@ def cmd_prepare(args):
     for s in args.suites:
         n = args.n.get(s, DEFAULT_N[s])
         rows = prep_long(n) if s == "long_vi" else builders[s](random.Random(f"{SEED}-{s}"), n)
+        # xáo thứ tự (tập câu không đổi) để "run --limit N" lấy N câu đầu vẫn trải đều chuyên mục / độ khó
+        random.Random(f"{SEED}-{s}-order").shuffle(rows)
         write_jsonl(os.path.join(DATA, f"{s}.jsonl"), rows)
         print(f"{s}: {len(rows)} câu -> {os.path.relpath(os.path.join(DATA, s + '.jsonl'), ROOT)}")
     del rng
@@ -664,7 +666,8 @@ def main():
     p.add_argument("--max-tokens", type=int, help="ghi đè giới hạn token ra cho mọi bộ (mặc định %s)" % MAX_TOKENS)
     p.add_argument("--sample", action="append", default=[], metavar="KEY=VALUE",
                    help="tham số sampling gửi kèm, vd temperature=0.7 (mặc định: theo server)")
-    p.add_argument("--limit", type=int, help="chỉ chạy N câu đầu mỗi bộ (thử nhanh)")
+    p.add_argument("--limit", type=int, help="chỉ chạy N câu đầu mỗi bộ (thứ tự đã xáo nên vẫn trải đều); chạy lại "
+                   "với --limit lớn hơn để đo thêm")
     p.add_argument("--timeout", type=int, default=7200)
     p.add_argument("--note", default="", help="ghi chú cấu hình server vào meta.json")
     p = sub.add_parser("score")
