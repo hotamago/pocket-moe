@@ -3,8 +3,15 @@
 
 Q4_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LLAMA_TAG="b13269"
-HF_REPO="AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF"
-HF_REV="4facfd43a2c7e86ceca5197a7a20f86cee0939b5"
+
+# hf_source MODEL: in "repo revision" trên Hugging Face. Revision cố định, mã băm từng file ở scripts/models.tsv.
+hf_source() {
+    case "$1" in
+        benthecarman) echo "benthecarman/Qwen4-35B-A3B-uncensored-GGUF 1ed97fb673601c5435008a3602231362153a6417" ;;
+        atomicchat) echo "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF 4facfd43a2c7e86ceca5197a7a20f86cee0939b5" ;;
+        *) return 1 ;;
+    esac
+}
 
 die() { echo "[LỖI] $*" >&2; exit 1; }
 
@@ -57,11 +64,22 @@ load_config() {
     if [ -n "$CFG_THREADS" ]; then _need_int CFG_THREADS THREADS; fi
     case "$CFG_KV_TYPE" in f16|bf16|q8_0|q5_1|q5_0|q4_1|q4_0|iq4_nl) ;; *) die "KV_TYPE lạ: $CFG_KV_TYPE" ;; esac
     case "$CFG_LOAD_MODE" in none|mmap|mlock|mmap+mlock|dio) ;; *) die "LOAD_MODE lạ: $CFG_LOAD_MODE" ;; esac
-    model_file "$CFG_QUANT" >/dev/null || die "QUANT lạ: $CFG_QUANT (xem scripts/models.tsv)"
+    hf_source "$CFG_MODEL" >/dev/null || die "MODEL lạ: $CFG_MODEL (benthecarman | atomicchat)"
+    need_quant "$CFG_QUANT"
+    if [ "$CFG_LORA" = 1 ]; then
+        model_file lora >/dev/null || die "LORA=1 nhưng MODEL=$CFG_MODEL không có LoRA kèm theo (đặt LORA=0)"
+    fi
 }
 
-# model_files KIND: in mọi file của KIND theo thứ tự (cột 2 của models.tsv)
-model_files() { awk -F'\t' -v k="$1" '$0 !~ /^#/ && $1 == k { print $2 }' "$Q4_ROOT/scripts/models.tsv"; }
+# need_quant QUANT: dừng nếu model đang chọn không có quant này
+need_quant() {
+    model_file "$1" >/dev/null || die "QUANT lạ: $1 (MODEL=$CFG_MODEL không có quant này, xem scripts/models.tsv)"
+}
+
+# model_files KIND: in mọi file của KIND thuộc model đang chọn, theo thứ tự (cột 3 của models.tsv)
+model_files() {
+    awk -F'\t' -v m="$CFG_MODEL" -v k="$1" '$0 !~ /^#/ && $1 == m && $2 == k { print $3 }' "$Q4_ROOT/scripts/models.tsv"
+}
 model_file() { local f; f="$(model_files "$1" | head -n 1)"; [ -n "$f" ] && echo "$f"; }
 
 # Đường dẫn tương đối giữ nguyên (server chạy với thư mục làm việc là gốc repo), dấu "/" dùng được cả trên Windows.
@@ -79,10 +97,10 @@ build_server_args() {
     if [ "$CFG_PROXY" = 1 ]; then host=127.0.0.1; port="$CFG_INTERNAL_PORT"; else host="$CFG_HOST"; port="$CFG_PORT"; fi
     SERVER_ARGS=(-m "$(join_path "$CFG_MODELS_DIR" "$(model_file "$CFG_QUANT")")")
     if [ "$CFG_MMPROJ" = 1 ]; then
-        SERVER_ARGS+=(--mmproj "$(join_path "$CFG_MODELS_DIR" "$(model_file mmproj-F16)")")
+        SERVER_ARGS+=(--mmproj "$(join_path "$CFG_MODELS_DIR" "$(model_file mmproj)")")
         if [ "$CFG_MMPROJ_OFFLOAD" = 0 ]; then SERVER_ARGS+=(--no-mmproj-offload); fi
     fi
-    if [ "$CFG_LORA" = 1 ]; then SERVER_ARGS+=(--lora "$(join_path "$CFG_MODELS_DIR" "$(model_file lora-repair)")"); fi
+    if [ "$CFG_LORA" = 1 ]; then SERVER_ARGS+=(--lora "$(join_path "$CFG_MODELS_DIR" "$(model_file lora)")"); fi
     SERVER_ARGS+=(--host "$host" --port "$port" --alias "$CFG_ALIAS" -np "$CFG_PARALLEL" -c "$CFG_CTX"
                   -fa on --jinja -ngl "$CFG_GPU_LAYERS" --n-cpu-moe "$CFG_CPU_MOE_LAYERS")
     if [ "$CFG_MOE_CACHE_MIB" -gt 0 ]; then SERVER_ARGS+=(--moe-cache-mib "$CFG_MOE_CACHE_MIB"); fi

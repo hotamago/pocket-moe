@@ -41,7 +41,7 @@ fi
 if [ "$CFG_PROXY" = 1 ]; then PY="$(python_cmd)" || die "PROXY=1 cần Python >= 3.8 (đặt PYTHON trong config.env)"; fi
 
 server_port="$CFG_PORT"; [ "$CFG_PROXY" = 1 ] && server_port="$CFG_INTERNAL_PORT"
-echo "=== Qwen4-35B-A3B-Uncensored ($CFG_QUANT) | config: $CONFIG_FILE"
+echo "=== Qwen4-35B-A3B-Uncensored ($CFG_MODEL $CFG_QUANT) | config: $CONFIG_FILE"
 echo "    llama-server 127.0.0.1:$server_port  alias=$CFG_ALIAS  ctx=$CFG_CTX  cpu-moe=$CFG_CPU_MOE_LAYERS  cache=${CFG_MOE_CACHE_MIB}MiB  mtp=$CFG_MTP_N_MAX"
 [ "$CFG_PROXY" = 1 ] && echo "    proxy $CFG_HOST:$CFG_PORT -> 127.0.0.1:$CFG_INTERNAL_PORT"
 

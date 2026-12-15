@@ -39,7 +39,7 @@ done
 [[ "$conn" =~ ^[1-9][0-9]*$ ]] || die "--connections phải là số nguyên dương"
 load_config "$cfg"
 quant="${quant:-$CFG_QUANT}"
-model_file "$quant" >/dev/null || die "QUANT lạ: $quant (xem scripts/models.tsv)"
+need_quant "$quant"
 os_name="${os_name:-$(q4_os)}"
 case "$os_name" in linux|windows) ;; *) die "hệ điều hành chưa hỗ trợ: $os_name" ;; esac
 backend="${backend:-$CFG_LLAMA_BACKEND}"
@@ -74,24 +74,25 @@ fi
 docker_deps="$(awk -F'\t' '$0 !~ /^#/ && $1 == "docker" { print $3 "\t" $5 }' "$Q4_ROOT/scripts/llama-assets.tsv")"
 
 model_list() {
-    awk -F'\t' -v k="$1" '$0 !~ /^#/ && $1 == k { print $2 "\t" $4 }' "$Q4_ROOT/scripts/models.tsv"
+    awk -F'\t' -v m="$CFG_MODEL" -v k="$1" '$0 !~ /^#/ && $1 == m && $2 == k { print $3 "\t" $5 }' "$Q4_ROOT/scripts/models.tsv"
 }
 models="$(model_list "$quant")"
-if [ "$CFG_MMPROJ" = 1 ]; then models="$models"$'\n'"$(model_list mmproj-F16)"; fi
-if [ "$CFG_LORA" = 1 ]; then models="$models"$'\n'"$(model_list lora-repair)"; fi
+if [ "$CFG_MMPROJ" = 1 ]; then models="$models"$'\n'"$(model_list mmproj)"; fi
+if [ "$CFG_LORA" = 1 ]; then models="$models"$'\n'"$(model_list lora)"; fi
 
 abs_dir() { case "$1" in /*|[A-Za-z]:[\\/]*) echo "$1" ;; *) echo "$Q4_ROOT/$1" ;; esac; }
 DL="$Q4_ROOT/downloads"
 MODELS="$(abs_dir "$CFG_MODELS_DIR")"
 BINDIR="$(abs_dir "$CFG_BIN_DIR")"
 GH="https://github.com/ggml-org/llama.cpp/releases/download/$LLAMA_TAG"
-HF="https://huggingface.co/$HF_REPO/resolve/$HF_REV"
+read -r hf_repo hf_rev <<< "$(hf_source "$CFG_MODEL")"
+HF="https://huggingface.co/$hf_repo/resolve/$hf_rev"
 DEBIAN="https://deb.debian.org/debian"
 UA="generic-client"
 use_aria2=0
 if [ "$conn" -gt 1 ] && command -v aria2c >/dev/null 2>&1; then use_aria2=1; fi
 
-echo "os=$os_name backend=$backend quant=$quant mmproj=$CFG_MMPROJ lora=$CFG_LORA"
+echo "os=$os_name backend=$backend model=$CFG_MODEL quant=$quant mmproj=$CFG_MMPROJ lora=$CFG_LORA"
 if [ "$dry" = 1 ]; then
     if [ "$want_bin" = 1 ]; then
         while IFS=$'\t' read -r f _; do echo "fetch $GH/$f -> downloads/$f"; done <<< "$assets"
@@ -205,7 +206,7 @@ need_space() {
     while IFS=$'\t' read -r f _; do
         [ -n "$f" ] || continue
         [ -f "$dir/$f" ] && continue
-        size="$(awk -F'\t' -v f="$f" '$2 == f { print $3; exit }' "$Q4_ROOT/scripts/models.tsv")"
+        size="$(awk -F'\t' -v f="$f" '$3 == f { print $4; exit }' "$Q4_ROOT/scripts/models.tsv")"
         need=$((need + ${size:-0}))
     done <<< "$list"
     avail=$(( $(df -Pk "$dir" | awk 'NR == 2 { print $4 }') * 1024 ))

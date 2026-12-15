@@ -38,7 +38,7 @@ function Get-ModelFile([string]$Kind) {
     foreach ($l in [System.IO.File]::ReadAllLines((Join-Path $Root "scripts/models.tsv"))) {
         if ($l.StartsWith("#")) { continue }
         $c = $l.Split("`t")
-        if ($c.Count -ge 2 -and $c[0] -ceq $Kind) { return $c[1] }
+        if ($c.Count -ge 3 -and $c[0] -ceq $script:Cfg["MODEL"] -and $c[1] -ceq $Kind) { return $c[2] }
     }
     return $null
 }
@@ -60,17 +60,19 @@ foreach ($k in "LORA", "MMPROJ", "MMPROJ_OFFLOAD", "PROXY") {
 if ($C.THREADS -ne "" -and $C.THREADS -notmatch '^[0-9]+$') { Stop-WithError "THREADS phải là số nguyên không âm, đang là '$($C.THREADS)'" }
 if (@("f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl") -cnotcontains $C.KV_TYPE) { Stop-WithError "KV_TYPE lạ: $($C.KV_TYPE)" }
 if (@("none", "mmap", "mlock", "mmap+mlock", "dio") -cnotcontains $C.LOAD_MODE) { Stop-WithError "LOAD_MODE lạ: $($C.LOAD_MODE)" }
-if (-not (Get-ModelFile $C.QUANT)) { Stop-WithError "QUANT lạ: $($C.QUANT) (xem scripts/models.tsv)" }
+if (@("benthecarman", "atomicchat") -cnotcontains $C.MODEL) { Stop-WithError "MODEL lạ: $($C.MODEL) (benthecarman | atomicchat)" }
+if (-not (Get-ModelFile $C.QUANT)) { Stop-WithError "QUANT lạ: $($C.QUANT) (MODEL=$($C.MODEL) không có quant này, xem scripts/models.tsv)" }
+if ($C.LORA -eq "1" -and -not (Get-ModelFile "lora")) { Stop-WithError "LORA=1 nhưng MODEL=$($C.MODEL) không có LoRA kèm theo (đặt LORA=0)" }
 
 # ---- dựng lệnh llama-server (cùng thứ tự với build_server_args trong common.sh) ----
 if ($C.PROXY -eq "1") { $SrvHost = "127.0.0.1"; $SrvPort = $C.INTERNAL_PORT } else { $SrvHost = $C.HOST; $SrvPort = $C.PORT }
 $A = New-Object System.Collections.Generic.List[string]
 $A.AddRange([string[]]@("-m", (Join-ConfigPath $C.MODELS_DIR (Get-ModelFile $C.QUANT))))
 if ($C.MMPROJ -eq "1") {
-    $A.AddRange([string[]]@("--mmproj", (Join-ConfigPath $C.MODELS_DIR (Get-ModelFile "mmproj-F16"))))
+    $A.AddRange([string[]]@("--mmproj", (Join-ConfigPath $C.MODELS_DIR (Get-ModelFile "mmproj"))))
     if ($C.MMPROJ_OFFLOAD -eq "0") { $A.Add("--no-mmproj-offload") }
 }
-if ($C.LORA -eq "1") { $A.AddRange([string[]]@("--lora", (Join-ConfigPath $C.MODELS_DIR (Get-ModelFile "lora-repair")))) }
+if ($C.LORA -eq "1") { $A.AddRange([string[]]@("--lora", (Join-ConfigPath $C.MODELS_DIR (Get-ModelFile "lora")))) }
 $A.AddRange([string[]]@("--host", $SrvHost, "--port", $SrvPort, "--alias", $C.ALIAS, "-np", $C.PARALLEL, "-c", $C.CTX,
         "-fa", "on", "--jinja", "-ngl", $C.GPU_LAYERS, "--n-cpu-moe", $C.CPU_MOE_LAYERS))
 if ([int]$C.MOE_CACHE_MIB -gt 0) { $A.AddRange([string[]]@("--moe-cache-mib", $C.MOE_CACHE_MIB)) }
@@ -132,7 +134,7 @@ function Start-Child([string]$Exe, [string[]]$ArgList, [hashtable]$Env) {
     return [System.Diagnostics.Process]::Start($psi)
 }
 
-Write-Host "=== Qwen4-35B-A3B-Uncensored ($($C.QUANT)) | config: $ConfigFile" -ForegroundColor Cyan
+Write-Host "=== Qwen4-35B-A3B-Uncensored ($($C.MODEL) $($C.QUANT)) | config: $ConfigFile" -ForegroundColor Cyan
 Write-Host "    llama-server 127.0.0.1:$SrvPort  alias=$($C.ALIAS)  ctx=$($C.CTX)  cpu-moe=$($C.CPU_MOE_LAYERS)  cache=$($C.MOE_CACHE_MIB)MiB  mtp=$($C.MTP_N_MAX)"
 if ($C.PROXY -eq "1") { Write-Host "    proxy $($C.HOST):$($C.PORT) -> 127.0.0.1:$($C.INTERNAL_PORT)" }
 

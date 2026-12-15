@@ -33,15 +33,23 @@ PWSH = shutil.which("pwsh") or (shutil.which("powershell") if WINDOWS else None)
 
 DEFAULT_CMD = [
     f"bin/llama-server{EXE}",
-    "-m", "models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
-    "--mmproj", "models/mmproj-Qwen4-35B-A3B-F16.gguf",
-    "--lora", "models/Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf",
+    "-m", "models/Qwen4-35B-A3B-uncensored-IQ4_XS.gguf",
+    "--mmproj", "models/mmproj-BF16.gguf",
     "--host", "127.0.0.1", "--port", "8081", "--alias", "qwen4-35b-a3b", "-np", "1", "-c", "96000",
-    "-fa", "on", "--jinja", "-ngl", "99", "--n-cpu-moe", "35", "--moe-cache-mib", "1800",
+    "-fa", "on", "--jinja", "-ngl", "99", "--n-cpu-moe", "33", "--moe-cache-mib", "1200",
     "--load-mode", "none", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU", "-ctk", "q8_0", "-ctv", "q8_0",
     "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0",
     "--spec-type", "draft-mtp", "--spec-draft-n-max", "1",
 ]
+
+# Model cũ của repo vẫn chọn được bằng ba khoá này
+ATOMICCHAT = "MODEL=atomicchat\nQUANT=IQ3_S\nLORA=1\n"
+ATOMICCHAT_CMD = [
+    DEFAULT_CMD[0],
+    "-m", "models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
+    "--mmproj", "models/mmproj-Qwen4-35B-A3B-F16.gguf",
+    "--lora", "models/Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf",
+] + DEFAULT_CMD[5:]
 
 OVERRIDES = (
     "# chú thích\r\n"
@@ -54,6 +62,7 @@ OVERRIDES = (
     "THREADS=8\r\n"
     "MMPROJ_OFFLOAD=0\r\n"
     "LORA=0\r\n"
+    "MODEL=atomicchat\r\n"
     "QUANT=Q8_0\r\n"
     "MODELS_DIR=/data/models/\r\n"
     "EXTRA_ARGS=--verbose  -ub 1024\r\n"
@@ -65,7 +74,7 @@ OVERRIDES_CMD = [
     "-m", "/data/models/Qwen4-35B-A3B-Uncensored-Q8_0-00001-of-00002.gguf",
     "--mmproj", "/data/models/mmproj-Qwen4-35B-A3B-F16.gguf", "--no-mmproj-offload",
     "--host", "0.0.0.0", "--port", "9000", "--alias", "qwen4-35b-a3b", "-np", "1", "-c", "72000",
-    "-fa", "on", "--jinja", "-ngl", "99", "--n-cpu-moe", "35",
+    "-fa", "on", "--jinja", "-ngl", "99", "--n-cpu-moe", "33",
     "--load-mode", "none", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU", "-ctk", "q8_0", "-ctv", "q8_0",
     "-t", "8", "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0",
     "--verbose", "-ub", "1024",
@@ -75,6 +84,10 @@ BAD_CONFIGS = {
     "CTX=abc\n": "CTX",
     "PROXY=2\n": "PROXY",
     "QUANT=FOO\n": "FOO",
+    "MODEL=foo\n": "foo",
+    "QUANT=IQ3_S\n": "IQ3_S",                        # quant của model khác
+    "MODEL=atomicchat\nQUANT=IQ3_XXS\n": "IQ3_XXS",
+    "LORA=1\n": "LORA",                             # benthecarman không có LoRA kèm
     "KV_TYPE=q3\n": "q3",
     "THREADS=x\n": "THREADS",
     "this is not a pair\n": "KEY=VALUE",
@@ -121,6 +134,11 @@ class ConfigBash(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), DEFAULT_CMD)
 
+    def test_atomicchat_model(self):
+        r = self.cmd(ATOMICCHAT)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ATOMICCHAT_CMD)
+
     def test_overrides_comments_quotes_crlf_last_wins(self):
         r = self.cmd(OVERRIDES)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -151,7 +169,7 @@ class ConfigPowerShellMatchesBash(unittest.TestCase):
             os.remove(path)
 
     def test_same_commands_as_bash(self):
-        for text, expected in (("", DEFAULT_CMD), (OVERRIDES, OVERRIDES_CMD)):
+        for text, expected in (("", DEFAULT_CMD), (ATOMICCHAT, ATOMICCHAT_CMD), (OVERRIDES, OVERRIDES_CMD)):
             with self.subTest(text=text[:20]):
                 r = self.cmd(text)
                 self.assertEqual(r.returncode, 0, r.stderr)
@@ -218,14 +236,34 @@ class DownloadPlan(unittest.TestCase):
     def test_models_follow_config(self):
         r = self.plan("--models-only", "--quant", "Q8_0")
         self.assertEqual(self.fetched(r), [
+            "models/Qwen4-35B-A3B-uncensored-Q8_0.gguf",
+            "models/mmproj-BF16.gguf"])
+        r = self.plan("--models-only", "--quant", "Q8_0", cfg=ATOMICCHAT)
+        self.assertEqual(self.fetched(r), [
             "models/Qwen4-35B-A3B-Uncensored-Q8_0-00001-of-00002.gguf",
             "models/Qwen4-35B-A3B-Uncensored-Q8_0-00002-of-00002.gguf",
             "models/mmproj-Qwen4-35B-A3B-F16.gguf",
             "models/Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf"])
-        r = self.plan("--models-only", cfg="MMPROJ=0\nLORA=0\n")
+        r = self.plan("--models-only", cfg=ATOMICCHAT + "MMPROJ=0\nLORA=0\n")
         self.assertEqual(self.fetched(r), [
             "models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
             "models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00002-of-00002.gguf"])
+        r = self.plan("--models-only", "--quant", "IQ3_S")  # quant không có trong model mặc định
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("IQ3_S", r.stderr)
+
+    def test_download_source_matches_models_table(self):
+        """URL tải dùng đúng repo + revision ghi ở đầu scripts/models.tsv."""
+        with open(os.path.join(ROOT, "scripts", "models.tsv"), encoding="utf-8") as f:
+            src = dict((m, (repo, rev)) for m, repo, rev in re.findall(
+                r"^#\s+(\w+)\s+= (\S+) @ ([0-9a-f]{40})", f.read(), re.M))
+        self.assertEqual(sorted(src), ["atomicchat", "benthecarman"])
+        for model, cfg in (("benthecarman", ""), ("atomicchat", ATOMICCHAT)):
+            with self.subTest(model=model):
+                r = self.plan("--models-only", cfg=cfg)
+                urls = [line.split()[1] for line in r.stdout.splitlines() if line.startswith("fetch ")]
+                prefix = "https://huggingface.co/%s/resolve/%s/" % src[model]
+                self.assertTrue(urls and all(u.startswith(prefix) for u in urls), urls)
 
 
 class DataTables(unittest.TestCase):
@@ -234,20 +272,24 @@ class DataTables(unittest.TestCase):
             return [line.rstrip("\n").split("\t") for line in f if not line.startswith("#")]
 
     def test_models_table(self):
-        quants = {}
-        for kind, file, size, sha in self.rows("models.tsv"):
+        quants, sha_of = {"benthecarman": {}, "atomicchat": {}}, {}
+        for model, kind, file, size, sha in self.rows("models.tsv"):
             self.assertRegex(sha, r"^[0-9a-f]{64}$")
             self.assertTrue(size.isdigit())
+            self.assertEqual(sha_of.setdefault(file, sha), sha, file)  # chung thư mục models/: trùng tên thì phải cùng file
             if not kind.startswith(("mmproj", "lora")):
-                quants.setdefault(kind, []).append(file)
-        for kind, files in quants.items():
+                quants[model].setdefault(kind, []).append(file)
+        for kind, files in quants["benthecarman"].items():  # một file gồm cả bảng n-gram và MTP
+            self.assertEqual(files, [f"Qwen4-35B-A3B-uncensored-{kind}.gguf"])
+        for kind, files in quants["atomicchat"].items():
             self.assertEqual(len(files), 2, kind)
             self.assertTrue(files[0].endswith("-00001-of-00002.gguf"), files[0])
             self.assertTrue(files[1].endswith("-00002-of-00002.gguf"), files[1])
         with open(os.path.join(ROOT, "config.example.env"), encoding="utf-8") as f:
-            line = re.search(r"^# (IQ2_XXS .*)$", f.read(), re.M).group(1)
-        listed = [w for w in line.split() if re.fullmatch(r"[A-Z0-9_]+", w)]
-        self.assertEqual(listed, list(quants))
+            text = f.read()
+        for model, kinds in quants.items():
+            listed = re.search(rf"^#\s+{model}: (.*)$", text, re.M).group(1).split()
+            self.assertEqual(listed, list(kinds))
 
     def test_assets_table(self):
         seen = set()
@@ -266,13 +308,13 @@ class BenchCommand(unittest.TestCase):
         if not (PWSH if WINDOWS else BASH):
             self.skipTest("thiếu shell")
         r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "bench.py"), "unit", "--config",
-                            os.path.join(ROOT, "config.example.env"), "--set", "CPU_MOE_LAYERS=33",
+                            os.path.join(ROOT, "config.example.env"), "--set", "CPU_MOE_LAYERS=36",
                             "--set", "MTP_N_MAX=0", "--print-cmd"],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")
         self.assertEqual(r.returncode, 0, r.stderr)
         cmd = r.stdout.splitlines()
         joined = " ".join(cmd)
-        self.assertIn("--n-cpu-moe 33", joined)
+        self.assertIn("--n-cpu-moe 36", joined)
         self.assertIn("--host 127.0.0.1 --port 8097", joined)
         self.assertNotIn("draft-mtp", joined)
 

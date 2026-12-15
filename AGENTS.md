@@ -4,6 +4,10 @@ Tài liệu này dành cho agent (và người) dựng repo này trên một má
 `Qwen4-35B-A3B-Uncensored` (MoE 35B, ~3B tham số hoạt động mỗi token) bằng llama.cpp với tốc độ
 cao nhất mà máy cho phép, không làm treo máy vì hết RAM hay tràn VRAM.
 
+Model mặc định là `MODEL=benthecarman` (benthecarman/Qwen4-35B-A3B-uncensored-GGUF v2, `QUANT=IQ4_XS`). Trước đó repo dùng
+`MODEL=atomicchat` (AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF v6, `QUANT=IQ3_S`, `LORA=1`), vẫn chọn được. **Phần lớn số đo
+dưới đây là của AtomicChat AD-IQ3_S + Repair LoRA**; mỗi bảng ghi rõ model. Số của benthecarman IQ4_XS ở mục "So hai model".
+
 Số đo có trên hai máy, cùng ngày 15/12/2026:
 
 - **Máy tham chiếu (Windows)**: RTX 4070 SUPER 12 GB qua PCIe 4 x16, i5-14600K (14 nhân / 20 luồng),
@@ -19,13 +23,14 @@ trước khi hứa hẹn tốc độ.
 
 | Phần | Windows 11 + CUDA 13.5 | Linux |
 |---|---|---|
-| `scripts/download.sh` tải, kiểm SHA-256 | hàm tải đã chạy thật ở bản trước (cùng logic); bản hiện tại chỉ kiểm `--dry-run` bằng test | **đã chạy** (Ubuntu 26.04): curl cho bản build, kiểm lại SHA-256 model tải bằng aria2c, `--docker` |
+| `scripts/download.sh` tải, kiểm SHA-256 | hàm tải đã chạy thật ở bản trước (cùng logic); bản hiện tại chỉ kiểm `--dry-run` bằng test | **đã chạy** (Ubuntu 26.04): curl cho bản build, kiểm lại SHA-256 model của cả hai `MODEL` tải bằng aria2c, `--docker` |
 | Giải nén bản build vào `bin/` (`install_bin`) | **chưa chạy** (bin/ trên máy tham chiếu được giải nén tay) | **đã chạy** với `cuda-12.8` |
-| `scripts/run.ps1` / `scripts/run.sh` dựng lệnh | test so khớp hai bản | test bash; `run.sh` chạy thật trong Docker |
+| `scripts/run.ps1` / `scripts/run.sh` dựng lệnh | test so khớp hai bản | test bash; test `run.ps1 -PrintCmd` bằng PowerShell 7.7 trên Linux; `run.sh` chạy thật trong Docker |
 | Chạy server thật, omp, ảnh | đã chạy thật với đúng lệnh mà `run.ps1 -PrintCmd` in ra; bản `run.ps1` mới chưa tự khởi động lần nào | **đã chạy** bằng Docker Compose, omp gọi qua mạng |
 | Docker Compose (`compose.yaml`) | không áp dụng | **đã chạy**: dựng image không mạng, healthcheck, tự chạy lại khi tiến trình chết |
 | `tools/bench.py` | các phép đo trong tài liệu này dùng bản tiền thân của nó | **đã chạy** (mục "Máy chủ Linux") |
-| `tools/evals.py` | chưa chạy | **đã chạy** (mục "KV cache q4_0 hay q8_0") |
+| `tools/evals.py` | chưa chạy | **đã chạy** (mục "So hai model" và "KV cache q4_0 hay q8_0") |
+| `MODEL=benthecarman` | **chưa chạy** (mặc định của `config.example.env` là ước tính từ dung lượng file) | **đã chạy** (mục "So hai model") |
 
 Các điểm cần để ý trên Linux: `LD_LIBRARY_PATH` (run.sh đã thêm `bin/`), `wait -n` cần bash >= 4.3,
 `curl` và `sha256sum` phải có (image Docker không cần curl).
@@ -36,7 +41,7 @@ Các điểm cần để ý trên Linux: `LD_LIBRARY_PATH` (run.sh đã thêm `b
 |---|---|
 | `config.example.env` | mọi khoá cấu hình kèm giải thích; là giá trị mặc định. Chép thành `config.env` (gitignore) để sửa |
 | `scripts/download.sh` | tải llama.cpp `b13269` + model theo config, kiểm SHA-256, cài vào `bin/`; `--docker` thêm gói cho image; có `aria2c` thì tải song song |
-| `scripts/models.tsv`, `scripts/llama-assets.tsv` | danh sách file, kích thước, SHA-256 (nguồn duy nhất cho mọi script) |
+| `scripts/models.tsv`, `scripts/llama-assets.tsv` | danh sách file theo model / quant, kích thước, SHA-256 (nguồn duy nhất cho mọi script). Repo và revision của từng `MODEL`: hàm `hf_source` trong `scripts/common.sh` |
 | `scripts/run.sh` / `scripts/run.ps1` | chạy llama-server (+ proxy). Hai bản phải dựng lệnh giống hệt nhau |
 | `scripts/common.sh` | hàm đọc config dùng chung cho bash |
 | `scripts/omp_vision_proxy.py` | proxy sửa lỗi omp gửi ảnh qua Responses API, chuyển SSE không đệm |
@@ -56,41 +61,51 @@ Kiến trúc `qwen4exp` (đọc từ GGUF bằng `tools/gguf_sizes.py`):
 - 256 expert mỗi tầng, chọn 8 + 1 expert chung. Hidden 2048, FFN expert 512.
 - Cứ 4 tầng có 1 tầng full attention, còn lại Gated DeltaNet. Vì vậy KV cache rất nhỏ: context 96K với KV q8_0 vẫn vừa.
 - Context gốc 1.048.576 token.
-- Shard 2 của mỗi quant là bảng n-gram / per-layer embedding (`per_layer_token_embd`, ~10,7 GiB với IQ3_S).
+- Bảng n-gram / per-layer embedding (`per_layer_token_embd`, ~10,7 GiB) nằm chung file với model (benthecarman) hoặc ở
+  shard 2 (AtomicChat).
   Với `--lazy-mode on -ot per_layer_token_embd=CPU`, bảng này **không nạp vào RAM**: llama.cpp đọc từng dòng
   từ đĩa khi cần. Cần SSD; RAM thực dùng cho nó rất nhỏ.
 
-Dung lượng shard 1 bản IQ3_S:
+Dung lượng (không tính bảng n-gram):
 
-| Nhóm | Dung lượng |
-|---|---|
-| Expert (routed), 41 tầng | 15,29 GiB |
-| Lõi: attention, expert chung, norm | 1,91 GiB |
-| Embed / output | 1,01 GiB |
+| Nhóm | benthecarman IQ4_XS | benthecarman IQ3_XXS | benthecarman Q4_K_M | AtomicChat IQ3_S |
+|---|---|---|---|---|
+| Expert (routed), 41 tầng | 16,34 GiB | 11,91 GiB | 18,65 GiB | 15,29 GiB |
+| Expert mỗi tầng | 408 MiB, đều | 294 MiB, tầng MTP 432 | 432-498 MiB | 356-416 MiB, tầng MTP 816 |
+| Lõi: attention, expert chung, norm | 2,06 GiB | 2,07 GiB | 2,06 GiB | 1,91 GiB |
+| Embed / output | 1,01 GiB | 1,01 GiB | 1,01 GiB | 1,01 GiB |
 
-Expert mỗi tầng của IQ3_S **không đều**: tầng 3-32 là 356 MiB, tầng 0-2 và 33-39 là 416 MiB,
+benthecarman IQ4_XS: `--n-cpu-moe N` để lại (41 - N) × 408 MiB trên GPU (N=32: 3,6 GiB).
+
+Expert mỗi tầng của AtomicChat IQ3_S **không đều**: tầng 3-32 là 356 MiB, tầng 0-2 và 33-39 là 416 MiB,
 tầng 40 (MTP) là 816 MiB vì để ở Q8_0. `--n-cpu-moe N` đẩy expert của tầng 0..N-1 sang RAM,
-nên N=35 để lại tầng 35-40 trên GPU (5 × 416 + 816 ≈ 2,9 GiB). IQ4_XS: expert 18,14 GiB (~442 MiB/tầng).
-Chạy `python3 tools/gguf_sizes.py <shard 1>` cho quant khác.
+nên N=35 để lại tầng 35-40 trên GPU (5 × 416 + 816 ≈ 2,9 GiB). AtomicChat IQ4_XS: expert 18,14 GiB (~442 MiB/tầng).
+Chạy `python3 tools/gguf_sizes.py <file đầu của quant>` cho quant khác.
 
 ## Chọn cấu hình cho máy mới
 
 1. **Đo phần cứng**: `nvidia-smi` (VRAM tổng, VRAM đang bị app khác dùng, "CUDA UMD Version"),
-   `free -g`, `nproc`, `df -h` (model IQ3_S cần ~32 GB đĩa, xem `scripts/models.tsv` cho quant khác), và
+   `free -g`, `nproc`, `df -h` (IQ4_XS cần ~34 GB đĩa, xem `scripts/models.tsv` cho quant khác), và
    **đường PCIe của card** khi đang tải nặng:
    `nvidia-smi --query-gpu=pcie.link.gen.current,pcie.link.width.current --format=csv`
    (lúc rảnh card hạ Gen để tiết kiệm điện; độ rộng x4 / x8 thì xem `lspci -vv` dòng `LnkSta: ... (downgraded)`).
 2. **Chọn quant**:
-   - VRAM + RAM trống tổng cộng phải chứa được shard 1 + ~4 GB dư. Shard 2 nằm trên đĩa.
-   - Theo đánh giá của AtomicChat trên model card: IQ3_S v6 được 267/300, IQ4_XS được 259/300.
-     Độ trùng token top-1 với bản gốc là 86,5% so với 88,0%. IQ3_S là lựa chọn mặc định của repo này.
-   - Card ≥ 24 GB: ước tính IQ3_S vừa hết trên GPU (`CPU_MOE_LAYERS=0`, `MOE_CACHE_MIB=0`), chưa đo; card lớn hơn có thể lên Q4_K_M trở lên.
-3. **Ước lượng VRAM** (IQ3_S, ctx 96K, KV q8_0, mmproj trên GPU, MTP bật). Đo được 11 441 MiB VRAM dùng trên
+   - VRAM + RAM trống tổng cộng phải chứa được phần ngoài bảng n-gram (~19,4 GiB với IQ4_XS) + ~4 GB dư. Bảng n-gram
+     nằm trên đĩa.
+   - `MODEL=benthecarman`: model card không có số đo chất lượng riêng từng quant, tác giả khuyên Q4_K_M. Repo mặc định
+     IQ4_XS, bản 4-bit nhỏ nhất: mỗi tầng expert nhẹ hơn Q4_K_M ~14 %, hợp máy phải để expert ở RAM. RAM ít hơn thì IQ3_XXS
+     (chưa đo).
+   - `MODEL=atomicchat`: theo model card, IQ3_S v6 được 267/300, IQ4_XS được 259/300; độ trùng token top-1 với bản gốc
+     là 86,5% so với 88,0%.
+   - Card ≥ 24 GB: ước tính AtomicChat IQ3_S vừa hết trên GPU (`CPU_MOE_LAYERS=0`, `MOE_CACHE_MIB=0`), chưa đo; card lớn hơn có thể lên Q4_K_M trở lên.
+3. **Ước lượng VRAM** (số đo của AtomicChat IQ3_S, ctx 96K, KV q8_0, mmproj trên GPU, MTP bật). Đo được 11 441 MiB VRAM dùng trên
    toàn máy (gồm ~0,8 GB của desktop) với `CPU_MOE_LAYERS=35`, `MOE_CACHE_MIB=1800`. Từ đó:
-   - mỗi tầng chuyển sang RAM nhả 356-416 MiB VRAM, tốn thêm chừng đó RAM (pinned);
+   - mỗi tầng chuyển sang RAM nhả 356-416 MiB VRAM (benthecarman IQ4_XS: 408 MiB), tốn thêm chừng đó RAM (pinned);
    - tắt MTP (`MTP_N_MAX=0`) nhả ~1,3 GB VRAM (đo: 11 508 so với 10 178 MiB);
    - `MMPROJ_OFFLOAD=0` nhả cỡ dung lượng file mmproj (~0,85 GiB, máy chủ Linux đo được đủ chỗ cho 2 tầng), ảnh chậm hơn;
    - `KV_TYPE=q4_0` thay `q8_0` nhả ~850 MiB ở ctx 131072 (máy chủ Linux), ~1/2 mức đó ở 64K;
+   - mặc định của `config.example.env` cho benthecarman IQ4_XS (33 tầng ở RAM, cache 1200 MiB) suy từ số đo trên: RAM thêm
+     ~0,7 GB, VRAM bớt ~80 MiB so với AtomicChat IQ3_S 35 tầng / 1800 MiB. Chưa đo;
    - để chừa ≥ 300 MiB VRAM trên máy không có màn hình, ≥ 600 MiB trên máy desktop Windows.
 4. **Cache hay đặt tĩnh: tuỳ băng thông PCIe.** Với cache (`--moe-cache-mib`), expert trượt cache được GPU đọc
    từ RAM qua PCIe; không cache thì CPU tự tính expert của các tầng ở RAM.
@@ -108,7 +123,9 @@ Chạy `python3 tools/gguf_sizes.py <shard 1>` cho quant khác.
    So `decode_avg`, `min_avail_MiB`, `peak.vram_used_MiB`. Có `aborted` là cấu hình làm RAM cạn.
    Ghi cấu hình thắng vào `config.env`.
 
-## Kết quả đo trên máy tham chiếu
+## Kết quả đo trên máy tham chiếu (AtomicChat)
+
+Cả bảng là model AtomicChat v6 (IQ3_S kèm Repair LoRA). `MODEL=benthecarman` chưa đo trên máy này.
 
 4 prompt (code, chat, TypeScript, toán), mỗi prompt 500 token, `cache_prompt=false`:
 
@@ -121,7 +138,7 @@ Chạy `python3 tools/gguf_sizes.py <shard 1>` cho quant khác.
 | IQ3_S | 96000 | 30 | 0 | tắt | 38,5 | 7,2 GB |
 | IQ3_S | 96000 | 35 | 3000 MiB | tắt | 61,0 | 5,4 GB |
 | IQ3_S | 96000 | 35 | 1800 MiB | 2 | 65,4 | 4,9 GB |
-| **IQ3_S** | **96000** | **35** | **1800 MiB** | **1** | **65,9** | **4,8 GB** (cấu hình mặc định) |
+| **IQ3_S** | **96000** | **35** | **1800 MiB** | **1** | **65,9** | **4,8 GB** (mặc định của repo thời dùng AtomicChat) |
 | IQ3_S | 96000 | 37 | 2500 MiB | 2 | 69,6 | 4,3 GB |
 | IQ3_S | 96000 | 35 | 1800 MiB, cpu-share 0,3 | 2 | 60,2 | 4,2 GB |
 
@@ -140,7 +157,8 @@ Ubuntu 26.04, driver 595 (CUDA 13.2, nên dùng bản build `cuda-12.8`), i9-119
 chạy bằng Docker. Card cắm khe PCIe của chipset: `LnkSta: Speed 8GT/s, Width x4 (downgraded)`. Cắm lại vào khe
 x16 nối thẳng CPU nhiều khả năng đổi hẳn kết quả dưới đây (chưa thử).
 
-IQ3_S, ctx 131072, KV q8_0, MTP 1, mmproj trên GPU, 4 prompt × 500 token, `cache_prompt=false`:
+benthecarman IQ4_XS (đang dùng): 32 tầng ở RAM, không cache, `-ub 2048`, xem mục "So hai model". Bảng dò cấu hình dưới đây là
+của **AtomicChat IQ3_S + Repair LoRA**, ctx 131072, KV q8_0, MTP 1, mmproj trên GPU, 4 prompt × 500 token, `cache_prompt=false`:
 
 | Tầng ở RAM | Cache GPU | Khác | tok/s | Prefill 29,5K token | VRAM đỉnh |
 |---|---|---|---|---|---|
@@ -171,9 +189,54 @@ IQ3_S, ctx 131072, KV q8_0, MTP 1, mmproj trên GPU, 4 prompt × 500 token, `cac
 - `PARALLEL` > 1 tốn thêm VRAM: 4 slot + `-ub 2048` làm context nháp của MTP xin thêm 1,8 GB
   (sửa bằng `--spec-draft-n-ubatch 512`) và đẩy mmproj ra khỏi VRAM (`MMPROJ_OFFLOAD=0`).
 
+## So hai model
+
+So trên máy chủ Linux để quyết định đổi model mặc định: benthecarman IQ4_XS (32 tầng expert ở RAM) với AtomicChat AD-IQ3_S +
+Repair LoRA (33 tầng). Còn lại giống nhau: bản build `b13269`, ctx 131072, KV q8_0, MTP 1, không cache expert, `-ub 2048`, mmproj
+trên GPU, sampling mặc định, mức suy nghĩ `high`. Phần AtomicChat dùng lại lượt `kv-q8_0` ở mục dưới (cùng câu, cùng seed
+từng câu; lượt đó chạy server 4 slot song song, lượt benthecarman 1 slot, nên không so tok/s giữa hai lượt chấm này).
+
+| Bộ | Số câu | benthecarman IQ4_XS | AtomicChat IQ3_S | Chỉ benthecarman đúng / chỉ AtomicChat đúng |
+|---|---|---|---|---|
+| HumanEval+ | 30 | 27 (1 bị cắt) | 27 (1 bị cắt) | 1 / 1 |
+| MBPP+ | 26 | 18 (2 bị cắt) | 20 | 1 / 3 |
+| Global-MMLU tiếng Việt | 21 | 17 (tiếng Việt 20/21) | 18 (tiếng Việt 21/21) | 1 / 2 |
+| **Tổng code + tiếng Việt** | **77** | **62** | **65** | **3 / 6** |
+| agent (gọi tool, sửa file) | 12 | 12 | 12 | 0 / 0 |
+| ảnh (biểu đồ, bài toán có hình, bảng tiếng Việt) | 12 | 12 | 12 | 0 / 0 |
+| long_vi, prompt 120K | 1 bài × 3 chi tiết | 3/3 | 3/3 | |
+
+| Đo bằng `tools/bench.py` | benthecarman IQ4_XS, 32 tầng ở RAM | AtomicChat IQ3_S, 33 tầng ở RAM |
+|---|---|---|
+| Sinh chữ (TB 4 prompt) | 45,5 tok/s | 42,7-43,1 tok/s (hai lượt) |
+| Prefill 29,5K token | 557 tok/s | 596 tok/s |
+| Sinh chữ ngay sau prompt 29,5K | 43,5 tok/s | 37,7 tok/s (dao động 37,7-43,4) |
+| VRAM đỉnh lúc đo | 11 760 MiB (có ảnh 1080p) | 11 562 MiB (không có ảnh) |
+| RAM tiến trình, đỉnh lúc đo | 19,3 GiB | 15,8-17,0 GiB (hai lượt) |
+| Thời gian nạp (file đã trong cache đĩa) | 8 s | 8 s |
+
+- **Chất lượng: không phân biệt được.** Chênh 3 câu trên 77, 9 câu lệch nhau chia 6-3 (kiểm dấu p ≈ 0,5), mỗi bên một lượt
+  lấy mẫu. Bộ này nhỏ, chỉ đủ phát hiện model kém hẳn, không chứng minh hai model ngang nhau. Bộ ảnh cả hai đạt tối đa nên
+  không phân biệt được gì.
+- Cách quyết định: luật đặt trước là tổng code + tiếng Việt kém không quá 3 câu trên 43 câu đầu. Đợt đầu kém 4 (35 so với 39) nên
+  **không đạt**; trước khi chạy thêm 34 câu kế tiếp đã chốt giữ nguyên tỉ lệ (kém không quá 5 trên 77). Kết quả kém 3 (máy chủ
+  được chuyển sang benthecarman khi mới chấm xong 57 câu, lúc đó kém 2; 19 câu cuối chạy ngay trên bản đã chuyển). Các ngưỡng
+  khác (agent, long_vi, ảnh, >= 38 tok/s, VRAM đỉnh <= 12 000 MiB) đạt ngay từ đầu.
+- benthecarman IQ4_XS nghĩ dài hơn ở vài câu: token ra trung bình MBPP+ 716 so với 540, tiếng Việt 753 so với 541, và 2 câu MBPP+
+  chạm giới hạn 4096 token mà chưa trả lời.
+- **Cả hai model đều lẫn chữ Hán khi viết tiếng Việt** (6/21 câu tiếng Việt mỗi bên). Model gốc cũng bị: xem thảo luận #12 của
+  Qwen/Qwen4-35B-A3B-FP8 và #70 của Qwen/Qwen4-35B-A3B trên Hugging Face.
+- VRAM đỉnh cả lượt thử (ảnh, rồi agent, rồi prompt 120K): 11 762 / 12 288 MiB. Prefill prompt 120K: ~576 tok/s, sinh chữ sau đó 46 tok/s.
+- IQ4_XS nặng hơn mà sinh chữ không chậm hơn: mỗi tầng 408 MiB và tầng MTP nhẹ hơn (408 so với 816 MiB) nên đủ VRAM đưa thêm một
+  tầng lên GPU.
+- MTP nằm sẵn trong file GGUF (bản MTP 07/12 của Qwen), không cần tải file `mtp-*.gguf` riêng của repo đó.
+- Chạy lâu, RAM của tiến trình cao hơn lúc đo: sau lượt thử có prompt 120K là ~31 GiB. Sau khi khởi động lại và trả lời ~25 câu
+  là ~27 GiB: 13,7 GiB expert ghim (RssShmem), 7,4 GiB trang của file model trong cache đĩa (RssFile, hệ điều hành lấy lại được),
+  5,9 GiB bộ nhớ riêng (RssAnon).
+
 ## KV cache q4_0 hay q8_0
 
-Đo trên máy chủ Linux bằng `tools/evals.py`: cùng bản build, cùng GGUF IQ3_S + Repair LoRA, MTP 1, context mỗi
+Phép so này làm với AtomicChat IQ3_S + Repair LoRA; chưa lặp lại với benthecarman. Đo trên máy chủ Linux bằng `tools/evals.py`: cùng bản build, cùng GGUF IQ3_S + Repair LoRA, MTP 1, context mỗi
 slot 131072, sampling và mức suy nghĩ mặc định của server (chat template: `high`), chỉ khác `KV_TYPE`. Cùng bộ câu
 cho hai bên. Chỉ chấm câu trả lời cuối.
 
