@@ -60,6 +60,9 @@ services:
       AUTOHEAL_INTERVAL: "10"
       AUTOHEAL_START_PERIOD: "60"
       AUTOHEAL_DEFAULT_STOP_TIMEOUT: "30"
+      # lệnh restart chỉ trả về sau khi dừng xong; container treo thì Docker đợi đủ 30 s rồi mới giết, nên
+      # thời gian chờ HTTP của autoheal (mặc định 30 s) phải dài hơn, kẻo autoheal báo "failed" giữa chừng
+      CURL_TIMEOUT: "90"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     logging:
