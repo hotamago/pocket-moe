@@ -25,6 +25,13 @@ class TestExtract(unittest.TestCase):
         self.assertIsNone(evals.extract_choice("Tôi không chắc.", "ABCD"))
         # chỉ lấy chữ trong phạm vi lựa chọn
         self.assertIsNone(evals.extract_choice("Answer: E", "ABCD"))
+        # mạo từ "a" không phải đáp án A
+        self.assertIsNone(evals.extract_choice("So the answer is a prime number.", "ABCD"))
+        self.assertEqual(evals.extract_choice("Answer: **C**. Vì ...", "ABCD"), "C")
+        self.assertEqual(evals.extract_choice("Đáp án cuối cùng là: **B**", "ABCD"), "B")
+        # chữ đầu của từ tiếng Việt có dấu ("Câu", "Bình") không phải đáp án
+        self.assertEqual(evals.extract_choice("Đáp án nằm ở Câu 2, Bình Dương... \nĐáp án: D", "ABCD"), "D")
+        self.assertIsNone(evals.extract_choice("Đáp án nằm ở Câu hỏi trên", "ABCD"))
 
     def test_code(self):
         txt = "Ý tưởng...\n```python\nprint(1)\n```\nSửa lại:\n```python\nprint(2)\n```\n"

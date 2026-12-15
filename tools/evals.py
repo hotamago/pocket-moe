@@ -363,13 +363,19 @@ def is_vietnamese(text):
 
 
 def extract_choice(text, letters):
-    pats = [rf"(?:Đáp án|Answer)\s*(?:đúng)?\s*(?:là|is)?\s*[:：]?\s*\**\s*\(?([{letters}])\)?\b",
-            rf"\\boxed\{{\s*\(?([{letters}])\)?\s*\}}"]
-    for p in pats:
-        m = re.findall(p, text, flags=re.I)
-        if m:
-            return m[-1].upper()
-    return None
+    """Chữ cái đáp án sau từ khoá "Đáp án" / "Answer" cuối cùng (chữ in hoa đứng riêng, hoặc chữ thường trong
+    ngoặc như "(d)"), không thì \\boxed{X}. Không nhận chữ thường trần để "the answer is a ..." không thành A."""
+    found = None
+    for m in re.finditer(r"(?i)đáp án|answer", text):
+        tail = text[m.end(): m.end() + 40].split("\n")[0]
+        mm = re.search(rf"(?<!\w)([{letters}])(?!\w)", tail) or \
+            re.search(rf"[(\[]\s*([{letters.lower()}])\s*[)\]]", tail)
+        if mm:
+            found = mm.group(1).upper()
+    if found:
+        return found
+    boxed = re.findall(rf"\\boxed\{{\s*\(?([{letters}])\)?\s*\}}", text)
+    return boxed[-1] if boxed else None
 
 
 def extract_code(text):
