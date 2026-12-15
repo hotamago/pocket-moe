@@ -201,13 +201,17 @@ Tốc độ (1 slot, `-ub 2048`, mmproj trên GPU, `tools/bench.py` chạy liề
 | q4_0, 31 tầng ở RAM | 42,4 tok/s | 635 tok/s | 11 496 MiB |
 | q8_0, 33 tầng ở RAM | 42,7 tok/s | 596 tok/s | 11 562 MiB |
 
-Cùng 33 tầng, q4_0 sinh chữ chậm hơn ~10 % khi ngữ cảnh dài (prompt 90K–120K: 39–40 tok/s so với 43–45 tok/s,
-đo trong bộ long_vi), nên ~850 MiB VRAM q4_0 nhả ra (đủ thêm 2 tầng lên GPU) chỉ bù lại phần chậm đó.
+Cùng 33 tầng, cả 4 bài long_vi q4_0 sinh chữ chậm hơn q8_0 3–10 %, chậm hơn khi prompt dài hơn (120K: 39,3 so
+với 43,5 tok/s; mẫu nhỏ, ~75 token ra mỗi bài). Vậy ~850 MiB VRAM q4_0 nhả ra (đủ thêm 2 tầng lên GPU) không đổi
+thành tốc độ; phép đo tinh chỉnh trước đó cũng thấy vậy (q4_0 29 tầng 47,0 tok/s, q8_0 30 tầng 47,5 tok/s).
 "Sinh chữ ngay sau prompt dài" của `bench.py` dao động mạnh theo tỉ lệ MTP đoán trúng (37,7–43,4 tok/s cho cùng
 một cấu hình q8_0), đừng so hai cấu hình bằng một lần đo số này.
 
-**Chọn q8_0**: chất lượng ngang, tốc độ ngang, q8_0 nhỉnh ở code và đã thử prompt 120K trên đúng cấu hình chạy
-thật (VRAM đỉnh 11 602 MiB, prefill ~614 tok/s, sinh chữ sau đó 43,5 tok/s). Máy chỉ thiếu VRAM vài trăm MiB
+**Chọn q8_0.** Luật đặt trước khi chấm (q4_0 được chọn nếu tổng 5 bộ ngắn kém không quá 3 câu, agent / số câu
+tiếng Việt / chi tiết long_vi kém không quá 1) cho phép q4_0: q4_0 đạt cả bốn điều kiện. Luật đó giả định q4_0 đổi
+VRAM thành tốc độ; đo lại thì không, nên giữ q8_0: chất lượng ngang, tốc độ ngang, q8_0 nhỉnh ở code. Cấu hình chạy
+thật đã thử prompt 120K (VRAM đỉnh 11 602 MiB, prefill ~614 tok/s, sinh chữ sau đó 43,5 tok/s), ảnh 1080p / 4K
+(~2 100 token ảnh, ~7,5 s, VRAM đỉnh 11 690 MiB) và prompt 120K ngay sau ảnh (VRAM đỉnh 11 756 / 12 288 MiB). Máy chỉ thiếu VRAM vài trăm MiB
 (context lớn hơn, GPU 8 GB) thì q4_0 là cách nhả VRAM rẻ về chất lượng.
 
 ## Bẫy đã gặp
