@@ -2,6 +2,8 @@
 # Repo HF và revision cố định (hàm hf_source trong scripts/common.sh giữ đúng hai cặp này):
 #   benthecarman = benthecarman/Qwen4-35B-A3B-uncensored-GGUF @ 1ed97fb673601c5435008a3602231362153a6417 (bản v2)
 #   atomicchat   = AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF @ 4facfd43a2c7e86ceca5197a7a20f86cee0939b5 (bản v6 ở gốc repo)
+#   bartowski    = bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF @ e5f9144f581c49e996fcd679039991ca77d894e1
+#                  (OpenUncensored, imatrix của bartowski; Q6_K_L / Q8_0 hai phần trong thư mục con, giữ nguyên dưới MODELS_DIR)
 # Mã băm lấy từ API Hugging Face (lfs.sha256). File đầu của mỗi quant là file truyền cho -m. kind "mmproj" / "lora" là
 # file dùng khi MMPROJ=1 / LORA=1; model không có dòng "lora" thì không dùng được LORA=1.
 # model	kind	file	size_bytes	sha256
@@ -33,3 +35,30 @@ atomicchat	mmproj	mmproj-Qwen4-35B-A3B-F16.gguf	899283104	2cbab98319622627295d8b
 atomicchat	mmproj-BF16	mmproj-Qwen4-35B-A3B-BF16.gguf	902822048	50f12922161be273b5c369663863f9e6f9d64023eaabc367905154fa5a8a7ae1
 atomicchat	lora	Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf	4006208	3b7dcd443e382f838a2e39a8a20d499bee2adf2f1095d1e99e263975618fb1ae
 atomicchat	lora-full	Qwen4-35B-A3B-Uncensored-LoRA.gguf	107287392	d9f44af775ba702c6f4ca89febedff25b2823865fab25c85a33622df9ffc9042
+bartowski	IQ1_M	OpenUncensored_Qwen4-35B-A3B-Uncensored-IQ1_M.gguf	21796426624	3d09b2d11353620abe4855c65fdeb810bf50d696223349d2c4ccbcbfad7b0c61
+bartowski	IQ2_XS	OpenUncensored_Qwen4-35B-A3B-Uncensored-IQ2_XS.gguf	23586042752	d3f2a3d3f3668fd3aee79ebc2ad1e3d5977395a729ea5b1277b3c5ef7fe29cba
+bartowski	IQ2_S	OpenUncensored_Qwen4-35B-A3B-Uncensored-IQ2_S.gguf	24546591616	46386d7f191f42282bd30aa3c6354effc8d4751c4357634e92800f3d80c65a55
+bartowski	IQ2_M	OpenUncensored_Qwen4-35B-A3B-Uncensored-IQ2_M.gguf	25523409792	9ce29aaaff03e66549eb29af37655c821b8fb55727010b942daa3bc9cbe65126
+bartowski	Q2_K	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q2_K.gguf	26324849536	8821e1198a55f978f5daf140220c684e2c553bb5e99ae2d7a4b766784cb1e7b5
+bartowski	IQ3_XXS	OpenUncensored_Qwen4-35B-A3B-Uncensored-IQ3_XXS.gguf	27919995776	d4c720e12d56ae21e759b415d5cc26eafebfa0daec8f5ec2a69d042194c7d094
+bartowski	IQ3_XS	OpenUncensored_Qwen4-35B-A3B-Uncensored-IQ3_XS.gguf	28618150784	81b2ed0f8df805ef099715c47971c10ccdf160f7b4950172e607238f756d49e6
+bartowski	Q3_K_S	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q3_K_S.gguf	28618150784	c5f65e75c11c703adf97af86bd6a19ac18edbd65d4b0fae5ee9aa932af3b3391
+bartowski	Q3_K_M	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q3_K_M.gguf	29715747712	f9f6ec43cb0ba206313d391cb37621b3a19d1c5b212db925f61c44bb95385d13
+bartowski	Q3_K_L	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q3_K_L.gguf	30539928448	7d3327475a5cf4192c971e692a010ea002bd0addfbc54c755d6c195f01e7dc86
+bartowski	IQ3_M	OpenUncensored_Qwen4-35B-A3B-Uncensored-IQ3_M.gguf	31460774784	ac0e85e683174d3114b458211a4f9ef1c229d17f98e5a9bab733621c5831aa11
+bartowski	Q4_0	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_0.gguf	32171285376	b82f26f2b445c8915cbe0e49903bad2883da26dadbc1d185e7f321a53c57a17b
+bartowski	IQ4_XS	OpenUncensored_Qwen4-35B-A3B-Uncensored-IQ4_XS.gguf	32227349376	487379b7dffdb9c6b802c392b6f59fb04398a4045a20750fcae8ad106b16ce4f
+bartowski	IQ4_NL	OpenUncensored_Qwen4-35B-A3B-Uncensored-IQ4_NL.gguf	34748126080	9ad1a821fddfbc20db0a23f1775a67df33a6d9de201c97ab7c3309cd239446a0
+bartowski	Q4_1	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_1.gguf	35505546112	498baba6a191baecb577b870b07dca015d727d5d41464d45e148eb5a69c3fc61
+bartowski	Q4_K_S	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_K_S.gguf	35794039680	680e291921d3b350fd398447bec8710d6cdbd82355f0c0bf44ce4965cbd74f2e
+bartowski	Q4_K_M	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf	37308183424	c848774f675be4e90a964f8734d670389c8bee0acc63ff0620a5265be4551d20
+bartowski	Q4_K_L	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q4_K_L.gguf	39029945216	4047ab5661553a1b5daba8367d9d7d7953b2d7f0f9b668eb5fa56202e64b9737
+bartowski	Q5_K_S	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q5_K_S.gguf	41236915072	84bb4667a4db80f464909c51efee66bca474ac532b2f93810efdf180374d66a0
+bartowski	Q5_K_M	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q5_K_M.gguf	43149517696	f900884c2a8aeb51bc5889eb0b3e18408a1bb9f9a7917c95d2d58346d44be00a
+bartowski	Q6_K_S	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q6_K_S.gguf	51973968768	205e124dd976712445c6d57153049307da9bbcf8e67caefc9ffed9fa3ada84cf
+bartowski	Q6_K	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q6_K.gguf	53339214720	8ccf57b23e8c880f01955217d67ebd0b6bad411a6b4009e600637e89ae7feb8c
+bartowski	Q6_K_L	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q6_K_L/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q6_K_L-00001-of-00002.gguf	39895741408	c65c784b6682dde10d5ffb3250d620e68a62a0bb5cf2e53082b0972c002a4f56
+bartowski	Q6_K_L	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q6_K_L/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q6_K_L-00002-of-00002.gguf	15003754592	63f1ba061d46707a15bfe5959b421dc8ee2b02710d8039eee53523f6f8c9a925
+bartowski	Q8_0	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q8_0/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q8_0-00001-of-00002.gguf	39776207168	e761a1361b1fef7760fcf5dd8b4c632efd9a10cfcd315f08c858e25936277d56
+bartowski	Q8_0	OpenUncensored_Qwen4-35B-A3B-Uncensored-Q8_0/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q8_0-00002-of-00002.gguf	20220957440	9547de7b549979de6c325cc75377a8e280bc3d91db38bee0a8298bb334ab2851
+bartowski	mmproj	mmproj-OpenUncensored_Qwen4-35B-A3B-Uncensored-bf16.gguf	902822624	1fd4fd28e2c5c328685c075b0a8e246edd3789beadb89acb1afc0cc9187e2111

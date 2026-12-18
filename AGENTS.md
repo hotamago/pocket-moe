@@ -5,7 +5,8 @@ Tài liệu này dành cho agent (và người) dựng repo này trên một má
 cao nhất mà máy cho phép, không làm treo máy vì hết RAM hay tràn VRAM.
 
 Model mặc định là `MODEL=benthecarman` (benthecarman/Qwen4-35B-A3B-uncensored-GGUF v2, `QUANT=IQ4_XS`). Trước đó repo dùng
-`MODEL=atomicchat` (AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF v6, `QUANT=IQ3_S`, `LORA=1`), vẫn chọn được. **Phần lớn số đo
+`MODEL=atomicchat` (AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF v6, `QUANT=IQ3_S`, `LORA=1`), vẫn chọn được. `MODEL=bartowski`
+(bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF) chạy như profile thứ hai trên máy tham chiếu: `config.openuncensored.env` + `--model openuncensored`. **Phần lớn số đo
 dưới đây là của AtomicChat AD-IQ3_S + Repair LoRA**; mỗi bảng ghi rõ model. Số của benthecarman IQ4_XS ở mục "So hai model".
 
 Số đo có trên hai máy, cùng ngày 15/12/2026:
@@ -52,6 +53,12 @@ Các điểm cần để ý trên Linux: `LD_LIBRARY_PATH` (run.sh đã thêm `b
 | `tests/` | `python3 -m unittest discover -s tests` (không cần GPU / model / mạng) |
 
 Sửa cách dựng lệnh thì sửa **cả** `scripts/common.sh` lẫn `scripts/run.ps1`, rồi chạy test.
+
+Profile: `--model NAME` (run.sh, download.sh, bench.py; run.ps1 nhận cả `-Model NAME`) là tắt của `--config config.NAME.env`.
+Tên chỉ gồm chữ, số, `-`, `_`. File phải có sẵn ở gốc repo; thiếu thì script liệt kê các profile đang có.
+
+`MODEL=bartowski`: mỗi quant một file gồm cả bảng n-gram và MTP; Q6_K_L, Q8_0 hai phần trong thư mục con (giữ nguyên đường dẫn
+dưới `MODELS_DIR`). Theo model card, tầng MTP để Q4_0 ở mọi quant trừ Q8_0. Model card không có sampling riêng, dùng mặc định repo.
 
 ## Model: những gì quyết định bộ nhớ
 

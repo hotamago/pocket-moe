@@ -3,6 +3,7 @@
 #
 #   bash scripts/run.sh                       # dùng config.env (hoặc config.example.env nếu chưa có)
 #   bash scripts/run.sh --config my.env       # file config khác
+#   bash scripts/run.sh --model openuncensored   # profile: dùng config.openuncensored.env (mỗi model một file config)
 #   bash scripts/run.sh -- --verbose          # cờ llama-server thêm, sau dấu --
 #   bash scripts/run.sh --print-cmd           # chỉ in lệnh llama-server, mỗi dòng một tham số
 #
@@ -14,6 +15,8 @@ cfg="" print_cmd=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) [ $# -ge 2 ] || die "--config cần đường dẫn"; cfg="$2"; shift 2 ;;
+        --model) [ $# -ge 2 ] || die "--model cần tên profile"; cfg="$(profile_config "$2")"; shift 2 ;;
+        --model=*) cfg="$(profile_config "${1#--model=}")"; shift ;;
         --print-cmd) print_cmd=1; shift ;;
         --) shift; break ;;
         -h|--help) sed -n '2,9p' "$0"; exit 0 ;;

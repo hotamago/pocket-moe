@@ -2,12 +2,14 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\run.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Config my.env
+#   powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -Model openuncensored   # profile config.openuncensored.env (--model cũng được)
 #   powershell -ExecutionPolicy Bypass -File scripts\run.ps1 -PrintCmd      # chỉ in lệnh llama-server
 #   powershell -ExecutionPolicy Bypass -File scripts\run.ps1 --verbose      # cờ llama-server thêm
 #
 # Quy tắc đọc config phải giống hệt scripts/common.sh (tests/test_config.py kiểm tra điều này).
 param(
     [string]$Config = "",
+    [string]$Model = "",
     [switch]$PrintCmd,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Extra = @()
 )
@@ -45,6 +47,27 @@ function Get-ModelFile([string]$Kind) {
 
 function Join-ConfigPath([string]$Dir, [string]$File) { return ($Dir -replace '[\\/]+$', '') + "/" + $File }
 
+# ---- profile: -Model NAME / --model NAME / --model=NAME chọn config.NAME.env ----
+$rest = New-Object System.Collections.Generic.List[string]
+for ($i = 0; $i -lt $Extra.Count; $i++) {
+    if ($Extra[$i] -ceq "--model") {
+        if ($i + 1 -ge $Extra.Count) { Stop-WithError "--model cần tên profile" }
+        $Model = $Extra[$i + 1]; $i++
+    } elseif ($Extra[$i].StartsWith("--model=")) { $Model = $Extra[$i].Substring(8) }
+    else { $rest.Add($Extra[$i]) }
+}
+$Extra = $rest.ToArray()
+if ($Model -ne "") {
+    if ($Model -cnotmatch '^[A-Za-z0-9_-]+$') { Stop-WithError "tên profile chỉ gồm chữ, số, - và _: '$Model'" }
+    $Config = Join-Path $Root "config.$Model.env"
+    if (-not (Test-Path -LiteralPath $Config -PathType Leaf)) {
+        $have = (Get-ChildItem -LiteralPath $Root -Filter "config.*.env" | Where-Object { $_.Name -ne "config.example.env" } |
+                ForEach-Object { $_.Name -replace '^config\.(.*)\.env$', '$1' }) -join " "
+        if (-not $have) { $have = "chưa có" }
+        Stop-WithError "không có config.$Model.env (profile hiện có: $have; không cờ --model thì dùng config.env)"
+    }
+}
+
 # ---- đọc config: mặc định từ file mẫu, rồi config.env (hoặc -Config) ghi đè ----
 Read-ConfigFile (Join-Path $Root "config.example.env") $true
 if ($Config -eq "" -and (Test-Path -LiteralPath (Join-Path $Root "config.env"))) { $Config = Join-Path $Root "config.env" }
@@ -60,7 +83,7 @@ foreach ($k in "LORA", "MMPROJ", "MMPROJ_OFFLOAD", "PROXY") {
 if ($C.THREADS -ne "" -and $C.THREADS -notmatch '^[0-9]+$') { Stop-WithError "THREADS phải là số nguyên không âm, đang là '$($C.THREADS)'" }
 if (@("f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl") -cnotcontains $C.KV_TYPE) { Stop-WithError "KV_TYPE lạ: $($C.KV_TYPE)" }
 if (@("none", "mmap", "mlock", "mmap+mlock", "dio") -cnotcontains $C.LOAD_MODE) { Stop-WithError "LOAD_MODE lạ: $($C.LOAD_MODE)" }
-if (@("benthecarman", "atomicchat") -cnotcontains $C.MODEL) { Stop-WithError "MODEL lạ: $($C.MODEL) (benthecarman | atomicchat)" }
+if (@("benthecarman", "atomicchat", "bartowski") -cnotcontains $C.MODEL) { Stop-WithError "MODEL lạ: $($C.MODEL) (benthecarman | atomicchat | bartowski)" }
 if (-not (Get-ModelFile $C.QUANT)) { Stop-WithError "QUANT lạ: $($C.QUANT) (MODEL=$($C.MODEL) không có quant này, xem scripts/models.tsv)" }
 if ($C.LORA -eq "1" -and -not (Get-ModelFile "lora")) { Stop-WithError "LORA=1 nhưng MODEL=$($C.MODEL) không có LoRA kèm theo (đặt LORA=0)" }
 

@@ -9,6 +9,7 @@ hf_source() {
     case "$1" in
         benthecarman) echo "benthecarman/Qwen4-35B-A3B-uncensored-GGUF 1ed97fb673601c5435008a3602231362153a6417" ;;
         atomicchat) echo "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF 4facfd43a2c7e86ceca5197a7a20f86cee0939b5" ;;
+        bartowski) echo "bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF e5f9144f581c49e996fcd679039991ca77d894e1" ;;
         *) return 1 ;;
     esac
 }
@@ -51,6 +52,18 @@ _cfg_parse() {
 _need_int() { [[ "${!1}" =~ ^[0-9]+$ ]] || die "$2 phải là số nguyên không âm, đang là '${!1}'"; }
 _need_bool() { [[ "${!1}" =~ ^[01]$ ]] || die "$2 phải là 0 hoặc 1, đang là '${!1}'"; }
 
+# profile_config NAME: đường dẫn config.NAME.env ở gốc repo (cờ --model NAME của các script). Mỗi profile là một
+# file config đầy đủ cho một model: quant, alias, sampling, bộ nhớ. Không có cờ thì dùng config.env như cũ.
+profile_config() {
+    [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]] || die "tên profile chỉ gồm chữ, số, - và _: '$1'"
+    local f="$Q4_ROOT/config.$1.env" have
+    if [ ! -f "$f" ]; then
+        have="$(cd "$Q4_ROOT" && ls config.*.env 2>/dev/null | grep -v '^config\.example\.env$' | sed -E 's/^config\.(.*)\.env$/\1/' | tr '\n' ' ')"
+        die "không có config.$1.env (profile hiện có: ${have:-chưa có}; không cờ --model thì dùng config.env)"
+    fi
+    echo "$f"
+}
+
 # load_config [FILE]: mặc định từ config.example.env, rồi FILE (hoặc config.env nếu có) ghi đè.
 load_config() {
     local user_cfg="${1:-}"
@@ -64,7 +77,7 @@ load_config() {
     if [ -n "$CFG_THREADS" ]; then _need_int CFG_THREADS THREADS; fi
     case "$CFG_KV_TYPE" in f16|bf16|q8_0|q5_1|q5_0|q4_1|q4_0|iq4_nl) ;; *) die "KV_TYPE lạ: $CFG_KV_TYPE" ;; esac
     case "$CFG_LOAD_MODE" in none|mmap|mlock|mmap+mlock|dio) ;; *) die "LOAD_MODE lạ: $CFG_LOAD_MODE" ;; esac
-    hf_source "$CFG_MODEL" >/dev/null || die "MODEL lạ: $CFG_MODEL (benthecarman | atomicchat)"
+    hf_source "$CFG_MODEL" >/dev/null || die "MODEL lạ: $CFG_MODEL (benthecarman | atomicchat | bartowski)"
     need_quant "$CFG_QUANT"
     if [ "$CFG_LORA" = 1 ]; then
         model_file lora >/dev/null || die "LORA=1 nhưng MODEL=$CFG_MODEL không có LoRA kèm theo (đặt LORA=0)"

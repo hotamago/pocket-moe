@@ -44,6 +44,7 @@ DEFAULT_CMD = [
 
 # Model cũ của repo vẫn chọn được bằng ba khoá này
 ATOMICCHAT = "MODEL=atomicchat\nQUANT=IQ3_S\nLORA=1\n"
+BARTOWSKI = "MODEL=bartowski\nQUANT=IQ4_XS\n"
 ATOMICCHAT_CMD = [
     DEFAULT_CMD[0],
     "-m", "models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
@@ -187,6 +188,44 @@ class ConfigPowerShellMatchesBash(unittest.TestCase):
                 self.assertIn(needle, r.stderr)
 
 
+class ModelProfileFlag(unittest.TestCase):
+    """--model NAME (run.sh, download.sh) và -Model / --model (run.ps1) chọn config.NAME.env ở gốc repo."""
+    NAME = "zz-unittest"
+
+    def setUp(self):
+        self.path = os.path.join(ROOT, f"config.{self.NAME}.env")
+        with open(self.path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("CTX=1234\nALIAS=hoso\n")
+
+    def tearDown(self):
+        os.remove(self.path)
+
+    def check(self, r):
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("-c\n1234\n", r.stdout.replace("\r", ""))
+        self.assertIn("--alias\nhoso\n", r.stdout.replace("\r", ""))
+
+    def test_bash(self):
+        if not BASH:
+            self.skipTest("không có bash")
+        self.check(run_bash("run.sh", "--model", self.NAME, "--print-cmd"))
+        self.check(run_bash("run.sh", f"--model={self.NAME}", "--print-cmd"))
+        r = run_bash("run.sh", "--model", "khong-co", "--print-cmd")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(self.NAME, r.stderr)  # báo các profile đang có
+        r = run_bash("download.sh", "--model", self.NAME, "--dry-run", "--models-only")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_powershell(self):
+        if not PWSH:
+            self.skipTest("không có PowerShell")
+        self.check(run_ps("-Model", self.NAME, "-PrintCmd"))
+        self.check(run_ps("-PrintCmd", "--model", self.NAME))
+        r = run_ps("-Model", "khong-co", "-PrintCmd")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(self.NAME, r.stderr)
+
+
 class DownloadPlan(unittest.TestCase):
     def setUp(self):
         if not BASH:
@@ -252,13 +291,25 @@ class DownloadPlan(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("IQ3_S", r.stderr)
 
+    def test_bartowski_paths(self):
+        r = self.plan("--models-only", cfg=BARTOWSKI)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.fetched(r), [
+            "models/OpenUncensored_Qwen4-35B-A3B-Uncensored-IQ4_XS.gguf",
+            "models/mmproj-OpenUncensored_Qwen4-35B-A3B-Uncensored-bf16.gguf"])
+        r = self.plan("--models-only", "--quant", "Q8_0", cfg=BARTOWSKI)  # quant hai phần nằm trong thư mục con
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.fetched(r)[:2], [
+            "models/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q8_0/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q8_0-00001-of-00002.gguf",
+            "models/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q8_0/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q8_0-00002-of-00002.gguf"])
+
     def test_download_source_matches_models_table(self):
         """URL tải dùng đúng repo + revision ghi ở đầu scripts/models.tsv."""
         with open(os.path.join(ROOT, "scripts", "models.tsv"), encoding="utf-8") as f:
             src = dict((m, (repo, rev)) for m, repo, rev in re.findall(
                 r"^#\s+(\w+)\s+= (\S+) @ ([0-9a-f]{40})", f.read(), re.M))
-        self.assertEqual(sorted(src), ["atomicchat", "benthecarman"])
-        for model, cfg in (("benthecarman", ""), ("atomicchat", ATOMICCHAT)):
+        self.assertEqual(sorted(src), ["atomicchat", "bartowski", "benthecarman"])
+        for model, cfg in (("benthecarman", ""), ("atomicchat", ATOMICCHAT), ("bartowski", BARTOWSKI)):
             with self.subTest(model=model):
                 r = self.plan("--models-only", cfg=cfg)
                 urls = [line.split()[1] for line in r.stdout.splitlines() if line.startswith("fetch ")]
@@ -272,15 +323,20 @@ class DataTables(unittest.TestCase):
             return [line.rstrip("\n").split("\t") for line in f if not line.startswith("#")]
 
     def test_models_table(self):
-        quants, sha_of = {"benthecarman": {}, "atomicchat": {}}, {}
+        quants, sha_of = {"benthecarman": {}, "atomicchat": {}, "bartowski": {}}, {}
         for model, kind, file, size, sha in self.rows("models.tsv"):
             self.assertRegex(sha, r"^[0-9a-f]{64}$")
             self.assertTrue(size.isdigit())
             self.assertEqual(sha_of.setdefault(file, sha), sha, file)  # chung thư mục models/: trùng tên thì phải cùng file
+            self.assertNotRegex(file, r"(^|/)\.\.(/|$)|^/|\\")  # đường dẫn tương đối, không thoát khỏi MODELS_DIR
             if not kind.startswith(("mmproj", "lora")):
                 quants[model].setdefault(kind, []).append(file)
         for kind, files in quants["benthecarman"].items():  # một file gồm cả bảng n-gram và MTP
             self.assertEqual(files, [f"Qwen4-35B-A3B-uncensored-{kind}.gguf"])
+        p = "OpenUncensored_Qwen4-35B-A3B-Uncensored-"
+        for kind, files in quants["bartowski"].items():  # một file, hoặc hai phần trong thư mục con giữ nguyên dưới MODELS_DIR
+            self.assertIn(files, ([f"{p}{kind}.gguf"],
+                                  [f"{p}{kind}/{p}{kind}-0000{i}-of-00002.gguf" for i in (1, 2)]), kind)
         for kind, files in quants["atomicchat"].items():
             self.assertEqual(len(files), 2, kind)
             self.assertTrue(files[0].endswith("-00001-of-00002.gguf"), files[0])

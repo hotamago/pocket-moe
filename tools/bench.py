@@ -132,6 +132,12 @@ def synthetic_png(w=1920, h=1080):
 
 # ---------------- lệnh server ----------------
 def server_cmd(args):
+    if args.model:
+        if not all(c.isalnum() or c in "-_" for c in args.model):
+            raise SystemExit(f"tên profile chỉ gồm chữ, số, - và _: {args.model}")
+        args.config = os.path.join(ROOT, f"config.{args.model}.env")
+        if not os.path.isfile(args.config):
+            raise SystemExit(f"không có config.{args.model}.env")
     base = args.config or os.path.join(ROOT, "config.env")
     lines = []
     if os.path.isfile(base):
@@ -162,6 +168,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("name")
     ap.add_argument("--config", help="file config gốc (mặc định config.env nếu có)")
+    ap.add_argument("--model", help="profile: dùng config.<MODEL>.env làm file config gốc")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="ghi đè một khoá config")
     ap.add_argument("--port", type=int, default=8097)
     ap.add_argument("--reps", type=int, default=1)

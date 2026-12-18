@@ -4,6 +4,7 @@
 #
 #   bash scripts/download.sh                      # binary + quant trong config + mmproj/LoRA nếu bật
 #   bash scripts/download.sh --quant IQ4_XS       # quant khác config
+#   bash scripts/download.sh --model openuncensored   # tải theo profile config.openuncensored.env
 #   bash scripts/download.sh --bin-only | --models-only
 #   bash scripts/download.sh --backend cuda-12.8  # bỏ qua tự dò
 #   bash scripts/download.sh --docker             # thêm gói .deb mà image Docker cần (docker/Dockerfile)
@@ -22,6 +23,8 @@ cfg="" quant="" backend="" os_name="" cuda_ver="" want_bin=1 want_models=1 want_
 while [ $# -gt 0 ]; do
     case "$1" in
         --config) cfg="$2"; shift 2 ;;
+        --model) [ $# -ge 2 ] || die "--model cần tên profile"; cfg="$(profile_config "$2")"; shift 2 ;;
+        --model=*) cfg="$(profile_config "${1#--model=}")"; shift ;;
         --quant) quant="$2"; shift 2 ;;
         --backend) backend="$2"; shift 2 ;;
         --os) os_name="$2"; shift 2 ;;
@@ -134,6 +137,7 @@ fetch() {
     local url="$1" dest="$2" sha="$3" try hop loc next host
     if [ -f "$dest" ] && [ "$(sha_of "$dest")" = "$sha" ]; then echo "[có sẵn] $(basename "$dest")"; return 0; fi
     rm -f "$dest"
+    mkdir -p "$(dirname "$dest")"   # quant nhiều phần (vd bartowski Q8_0) nằm trong thư mục con
     for try in 1 2 3 4 5 6 7 8; do
         loc="$url"
         for hop in 1 2 3 4; do

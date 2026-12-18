@@ -25,10 +25,22 @@ Repo không chứa model hay binary: `scripts/download.sh` tải đúng bản đ
 |---|---|---|
 | `benthecarman` (mặc định) | benthecarman/Qwen4-35B-A3B-uncensored-GGUF v2, mỗi quant một file gồm cả bảng n-gram và MTP | `QUANT=IQ4_XS`, `LORA=0` |
 | `atomicchat` | AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF v6, mỗi quant hai shard | `QUANT=IQ3_S`, `LORA=1` (Repair LoRA) |
+| `bartowski` | bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF (OpenUncensored, imatrix), mỗi quant một file (Q6_K_L, Q8_0 hai phần trong thư mục con) | `QUANT=IQ4_XS`, `LORA=0` |
 
 Đặt cả ba khoá `MODEL`, `QUANT`, `LORA` trong `config.env` rồi chạy `bash scripts/download.sh --models-only`. Repair LoRA
 chỉ dành cho model của AtomicChat; `MODEL=benthecarman` với `LORA=1` bị báo lỗi. Đang dùng bản repo cũ với
 `QUANT=IQ3_S` thì thêm `MODEL=atomicchat` và `LORA=1` vào `config.env` để giữ nguyên model sau khi `git pull`.
+
+**Nhiều model trên một máy (profile):** mỗi model một file `config.<tên>.env` ở gốc repo (gitignore, như `config.env`), rồi chọn
+bằng `--model <tên>`. Không có cờ thì dùng `config.env`. Hai model dùng chung cổng nên chạy lần lượt, không chạy cùng lúc.
+Giữ `ALIAS` mặc định trong mọi profile thì client (omp) chỉ cần một mục model cho mọi profile.
+
+```bash
+cp config.env config.openuncensored.env && printf "MODEL=bartowski\nQUANT=IQ4_XS\nLORA=0\n" >> config.openuncensored.env
+bash scripts/download.sh --model openuncensored --models-only
+bash scripts/run.sh --model openuncensored        # Windows: scripts\run.ps1 -Model openuncensored (hoặc --model ...)
+python3 tools/bench.py thu --model openuncensored
+```
 
 So trên máy chủ Linux (cùng câu, cùng context 131072, KV q8_0, MTP 1):
 
