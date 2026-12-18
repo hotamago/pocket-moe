@@ -31,7 +31,8 @@ trước khi hứa hẹn tốc độ.
 | Docker Compose (`compose.yaml`) | không áp dụng | **đã chạy**: dựng image không mạng, healthcheck, tự chạy lại khi tiến trình chết |
 | `tools/bench.py` | các phép đo trong tài liệu này dùng bản tiền thân của nó | **đã chạy** (mục "Máy chủ Linux") |
 | `tools/evals.py` | chưa chạy | **đã chạy** (mục "So hai model" và "KV cache q4_0 hay q8_0") |
-| `MODEL=benthecarman` | **chưa chạy** (mặc định của `config.example.env` là ước tính từ dung lượng file) | **đã chạy** (mục "So hai model") |
+| `MODEL=benthecarman` | **đã chạy** bằng `tools/bench.py` (mục "Máy tham chiếu: benthecarman và bartowski") | **đã chạy** (mục "So hai model") |
+| `MODEL=bartowski` | **đã chạy** bằng `tools/bench.py`, chưa thử ảnh, chưa chấm chất lượng | chưa chạy |
 
 Các điểm cần để ý trên Linux: `LD_LIBRARY_PATH` (run.sh đã thêm `bin/`), `wait -n` cần bash >= 4.3,
 `curl` và `sha256sum` phải có (image Docker không cần curl).
@@ -132,7 +133,7 @@ Chạy `python3 tools/gguf_sizes.py <file đầu của quant>` cho quant khác.
 
 ## Kết quả đo trên máy tham chiếu (AtomicChat)
 
-Cả bảng là model AtomicChat v6 (IQ3_S kèm Repair LoRA). `MODEL=benthecarman` chưa đo trên máy này.
+Cả bảng là model AtomicChat v6 (IQ3_S kèm Repair LoRA). Số của benthecarman và bartowski ở mục ngay sau.
 
 4 prompt (code, chat, TypeScript, toán), mỗi prompt 500 token, `cache_prompt=false`:
 
@@ -157,6 +158,24 @@ Cả bảng là model AtomicChat v6 (IQ3_S kèm Repair LoRA). `MODEL=benthecarma
 - Qua omp: prompt hệ thống của omp ~10K token, lượt đầu ~57 giây (prefill + suy nghĩ), các lượt sau 17-23 giây
   nhờ cache tiền tố. Ảnh 1080p qua omp ~6 giây.
 - Tỉ lệ nhận token MTP ~42-68% tuỳ loại prompt; MTP 1 nhanh hơn hoặc bằng MTP 2 trên máy này.
+
+## Máy tham chiếu: benthecarman và bartowski
+
+Đo 17/12/2026 bằng `tools/bench.py` (4 prompt × 500 token, prefill 29 457 token), ctx 96000, MTP 1, mmproj trên GPU. Lúc đo RAM
+trống nền của máy chỉ ~15-19 GB (WSL, trình duyệt), ít hơn hẳn ngày 15/12.
+
+| Model / quant | Tầng ở RAM | Cache GPU | KV | tok/s | Prefill | VRAM đỉnh | RAM trống thấp nhất |
+|---|---|---|---|---|---|---|---|
+| benthecarman IQ4_XS | 33 | 1200 / 1700 MiB | q8_0 | bench ngắt lúc nạp: RAM trống còn ~1,1-1,6 GB | | | |
+| benthecarman IQ4_XS | 29 | 0 | q8_0 | 53,4 | | 11 853 MiB | 2,2 GB |
+| benthecarman IQ4_XS | 28 | 400 MiB | q4_0 | 32,2 | | | |
+| **benthecarman IQ4_XS** | **28** | **0** | **q4_0** | **55,0** | **~1050 tok/s** | **11 566 MiB** | **3,7 GB** |
+| bartowski IQ4_XS | 28 | 0 | q4_0 | 59,1 | ~1030 tok/s | 11 561 MiB | 3,9 GB |
+
+- Mặc định của `config.example.env` (33 tầng, cache 1200 MiB) cần RAM trống nền ≥ ~20 GB; mỗi tầng ở RAM là ~408 MiB ghim.
+- Cache nhỏ tệ hơn không cache: 400 MiB chỉ được 32 tok/s. Cache chỉ có lợi khi đủ lớn (mục trên: 1800 MiB với AtomicChat).
+- Sinh chữ ngay sau prompt 29,5K: 55,3 (benthecarman) và 58,0 tok/s (bartowski).
+- bartowski IQ4_XS để tầng MTP ở Q4_0 (theo model card), tỉ lệ nhận token nháp tương đương benthecarman.
 
 ## Máy chủ Linux: RTX 3080 12 GB qua PCIe Gen3 x4
 
