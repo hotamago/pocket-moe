@@ -83,7 +83,7 @@ foreach ($k in "LORA", "MMPROJ", "MMPROJ_OFFLOAD", "PROXY") {
 if ($C.THREADS -ne "" -and $C.THREADS -notmatch '^[0-9]+$') { Stop-WithError "THREADS phải là số nguyên không âm, đang là '$($C.THREADS)'" }
 if (@("f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl") -cnotcontains $C.KV_TYPE) { Stop-WithError "KV_TYPE lạ: $($C.KV_TYPE)" }
 if (@("none", "mmap", "mlock", "mmap+mlock", "dio") -cnotcontains $C.LOAD_MODE) { Stop-WithError "LOAD_MODE lạ: $($C.LOAD_MODE)" }
-if (@("benthecarman", "atomicchat", "bartowski") -cnotcontains $C.MODEL) { Stop-WithError "MODEL lạ: $($C.MODEL) (benthecarman | atomicchat | bartowski)" }
+if (@("atomicchat", "bartowski") -cnotcontains $C.MODEL) { Stop-WithError "MODEL lạ: $($C.MODEL) (atomicchat | bartowski)" }
 if (-not (Get-ModelFile $C.QUANT)) { Stop-WithError "QUANT lạ: $($C.QUANT) (MODEL=$($C.MODEL) không có quant này, xem scripts/models.tsv)" }
 if ($C.LORA -eq "1" -and -not (Get-ModelFile "lora")) { Stop-WithError "LORA=1 nhưng MODEL=$($C.MODEL) không có LoRA kèm theo (đặt LORA=0)" }
 

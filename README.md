@@ -4,10 +4,9 @@ Chạy model MoE lớn trên GPU 12 GB bằng [llama.cpp](https://github.com/ggm
 GPU giữ phần lõi, cache expert và MTP. Có script chạy trực tiếp (Linux / Windows), Docker Compose tự khởi động lại
 cho máy chủ, công cụ đo tốc độ và công cụ đo chất lượng (suy luận, code, agent gọi tool, tiếng Việt, ngữ cảnh dài).
 
-Model mặc định: [benthecarman/Qwen4-35B-A3B-uncensored-GGUF](https://huggingface.co/benthecarman/Qwen4-35B-A3B-uncensored-GGUF)
-v2, quant IQ4_XS: ~45 token/giây với context 131072 trên máy chủ Linux có card NVIDIA 12 GB cắm khe PCIe x4.
-Model mặc định trước đây, [AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF),
-vẫn dùng được: xem [Chọn model](#chọn-model).
+Model mặc định: [AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF](https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF)
+v6, quant AD-IQ4_XS kèm Repair LoRA (model card khuyên dùng LoRA này với bản v6): ~43 token/giây với context 131072 trên
+máy chủ Linux có card NVIDIA 12 GB cắm khe PCIe x4, ~48 token/giây trên máy tham chiếu Windows.
 
 Model là MoE 35B nhưng mỗi token chỉ dùng ~3B tham số, nên có thể để phần lớn expert ở RAM:
 
@@ -23,13 +22,16 @@ Repo không chứa model hay binary: `scripts/download.sh` tải đúng bản đ
 
 | `MODEL` | Nguồn | Cấu hình đi kèm |
 |---|---|---|
-| `benthecarman` (mặc định) | benthecarman/Qwen4-35B-A3B-uncensored-GGUF v2, mỗi quant một file gồm cả bảng n-gram và MTP | `QUANT=IQ4_XS`, `LORA=0` |
-| `atomicchat` | AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF v6, mỗi quant hai shard | `QUANT=IQ3_S`, `LORA=1` (Repair LoRA) |
+| `atomicchat` (mặc định) | AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF v6, mỗi quant hai shard | `QUANT=IQ4_XS`, `LORA=1` (Repair LoRA) |
 | `bartowski` | bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF (OpenUncensored, imatrix), mỗi quant một file (Q6_K_L, Q8_0 hai phần trong thư mục con) | `QUANT=IQ4_XS`, `LORA=0` |
 
 Đặt cả ba khoá `MODEL`, `QUANT`, `LORA` trong `config.env` rồi chạy `bash scripts/download.sh --models-only`. Repair LoRA
-chỉ dành cho model của AtomicChat; `MODEL=benthecarman` với `LORA=1` bị báo lỗi. Đang dùng bản repo cũ với
-`QUANT=IQ3_S` thì thêm `MODEL=atomicchat` và `LORA=1` vào `config.env` để giữ nguyên model sau khi `git pull`.
+chỉ dành cho model của AtomicChat; `MODEL=bartowski` với `LORA=1` bị báo lỗi. AtomicChat `QUANT=IQ3_S` (nhẹ hơn ~4 GB) vẫn chọn được.
+
+**Cập nhật từ bản repo trước 19/12/2026:** model `benthecarman` (mặc định 15-19/12) đã bỏ khỏi repo, `config.env` còn
+`MODEL=benthecarman` sẽ bị báo "MODEL lạ". Đặt `MODEL=atomicchat`, `QUANT=IQ4_XS`, `LORA=1`, chỉnh `CPU_MOE_LAYERS` theo
+[examples/](examples/) hoặc `config.example.env`, rồi tải lại bằng `download.sh --models-only`. `config.env` không có dòng `LORA`
+thì nay mặc định là `LORA=1`.
 
 **Nhiều model trên một máy (profile):** mỗi model một file `config.<tên>.env` ở gốc repo (gitignore, như `config.env`), rồi chọn
 bằng `--model <tên>`. Không có cờ thì dùng `config.env`. Hai model dùng chung cổng nên chạy lần lượt, không chạy cùng lúc.
@@ -42,23 +44,13 @@ bash scripts/run.sh --model openuncensored        # Windows: scripts\run.ps1 -Mo
 python3 tools/bench.py thu --model openuncensored
 ```
 
-So trên máy chủ Linux (cùng câu, cùng context 131072, KV q8_0, MTP 1):
-
-| | benthecarman IQ4_XS | AtomicChat AD-IQ3_S + Repair LoRA |
-|---|---|---|
-| Code + tiếng Việt, 77 câu (HumanEval+, MBPP+, Global-MMLU) | 62 | 65 |
-| Gọi tool / sửa file, 12 ca | 12 | 12 |
-| Đọc ảnh, 12 câu | 12 | 12 |
-| Tìm chi tiết trong prompt 120K token | 3/3 | 3/3 |
-| Sinh chữ | 45,5 tok/s | 42,7-43,1 tok/s |
-| Prefill 29,5K token | 557 tok/s | 596 tok/s |
-
-Chênh 3 câu trên 77 chưa đủ để nói model nào hơn (kiểm dấu p ≈ 0,5). Cả hai model thỉnh thoảng lẫn chữ Hán khi viết tiếng Việt. Chi tiết: mục "So hai model" trong [AGENTS.md](AGENTS.md).
+Model `benthecarman` (bỏ 19/12) so với AtomicChat IQ3_S trên cùng bộ câu: mục "So hai model" trong [AGENTS.md](AGENTS.md).
 
 ## Kết quả trên máy tham chiếu (model AtomicChat)
 
-RTX 4070 SUPER 12 GB, i5-14600K, 32 GB DDR5-4800, Windows 11, **AtomicChat AD-IQ3_S + Repair LoRA**, context 96K. Model
-mặc định mới chưa đo trên máy này:
+RTX 4070 SUPER 12 GB, i5-14600K, 32 GB DDR5-4800, Windows 11, AtomicChat v6 + Repair LoRA. Quant mặc định **AD-IQ4_XS**:
+32 tầng expert ở RAM, không cache, context 131072, MTP 2: **~48 tok/s**, RAM trống thấp nhất ~2,9 GB. **AD-IQ3_S**, context 96K,
+nhẹ hơn nên dư VRAM cho cache expert:
 
 | Cấu hình | Tốc độ sinh chữ | RAM trống thấp nhất |
 |---|---|---|
@@ -74,7 +66,7 @@ RTX 3080 12 GB nhưng cắm khe PCIe Gen3 x4 của chipset, i9-11900K, 91 GB DDR
 
 | Model | Cấu hình | Sinh chữ | Prefill 29,5K token |
 |---|---|---|---|
-| **benthecarman IQ4_XS** | **32 tầng expert ở RAM, không cache, `-ub 2048`** | **~45 tok/s** | **~560 tok/s** |
+| **AtomicChat AD-IQ4_XS** | **34 tầng expert ở RAM, không cache, `-ub 2048`** | **~43 tok/s** | **~520 tok/s** |
 | AtomicChat AD-IQ3_S | 33 tầng expert ở RAM, không cache, `-ub 2048` | ~43 tok/s | ~600 tok/s |
 | AtomicChat AD-IQ3_S | 35 tầng ở RAM, cache expert 1800 MiB | ~25 tok/s | ~210 tok/s |
 
@@ -85,7 +77,7 @@ Chi tiết và cách đọc: mục "Máy chủ Linux" trong [AGENTS.md](AGENTS.m
 ## Yêu cầu
 
 - GPU NVIDIA, driver hỗ trợ CUDA ≥ 12.8 (Linux) hoặc ≥ 12.4 (Windows). Card 12 GB trở lên cho cấu hình mặc định.
-- RAM 32 GB. SSD/NVMe, ~34 GB trống cho file IQ4_XS + mmproj (32 GB với AtomicChat IQ3_S).
+- RAM 32 GB. SSD/NVMe, ~37 GB trống cho file IQ4_XS + mmproj + LoRA (~33 GB với IQ3_S).
 - Linux x64: `bash`, `curl`, `tar`, `sha256sum`, Python ≥ 3.8 (cho proxy và công cụ đo).
 - Windows x64: Git Bash (để chạy `download.sh`), PowerShell, Python ≥ 3.8.
 
@@ -97,7 +89,7 @@ Cả Windows lẫn Linux (chạy thẳng và Docker) đã chạy thật; xem b�
 git clone https://github.com/hotamago/pocket-moe.git
 cd pocket-moe
 cp config.example.env config.env      # sửa theo máy, xem chú thích trong file
-bash scripts/download.sh              # llama.cpp b13269 + model (~33 GB với IQ4_XS)
+bash scripts/download.sh              # llama.cpp b13269 + model (~37 GB với IQ4_XS)
 bash scripts/run.sh                   # Linux
 ```
 
@@ -147,9 +139,9 @@ Mọi khoá nằm trong [config.example.env](config.example.env). Hay chỉnh nh
 
 | Khoá | Ý nghĩa |
 |---|---|
-| `MODEL` | `benthecarman` (mặc định) hoặc `atomicchat`, xem [Chọn model](#chọn-model) |
+| `MODEL` | `atomicchat` (mặc định) hoặc `bartowski`, xem [Chọn model](#chọn-model) |
 | `QUANT` | IQ2_XXS … Q8_0 (danh sách theo từng model trong file mẫu); mặc định IQ4_XS |
-| `LORA` | 1 = nạp Repair LoRA, chỉ với `MODEL=atomicchat` |
+| `LORA` | 1 = nạp Repair LoRA (mặc định), chỉ với `MODEL=atomicchat` |
 | `CTX`, `KV_TYPE` | context và kiểu KV cache (q8_0, q4_0, f16) |
 | `CPU_MOE_LAYERS` | số tầng để expert ở RAM; tăng khi thiếu VRAM |
 | `MOE_CACHE_MIB` | cache expert trên GPU; dồn VRAM còn dư vào đây |
@@ -202,5 +194,5 @@ kế hoạch tải theo driver, bảng mã băm, proxy SSE, phần chấm của 
 
 ## Giấy phép
 
-Script trong repo: MIT. Model: Apache-2.0 theo model card của benthecarman và AtomicChat (gốc Qwen/Qwen4-35B-A3B).
+Script trong repo: MIT. Model: Apache-2.0 theo model card của AtomicChat (gốc Qwen/Qwen4-35B-A3B).
 llama.cpp: MIT.

@@ -33,24 +33,20 @@ PWSH = shutil.which("pwsh") or (shutil.which("powershell") if WINDOWS else None)
 
 DEFAULT_CMD = [
     f"bin/llama-server{EXE}",
-    "-m", "models/Qwen4-35B-A3B-uncensored-IQ4_XS.gguf",
-    "--mmproj", "models/mmproj-BF16.gguf",
+    "-m", "models/Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf",
+    "--mmproj", "models/mmproj-Qwen4-35B-A3B-F16.gguf",
+    "--lora", "models/Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf",
     "--host", "127.0.0.1", "--port", "8081", "--alias", "qwen4-35b-a3b", "-np", "1", "-c", "96000",
-    "-fa", "on", "--jinja", "-ngl", "99", "--n-cpu-moe", "33", "--moe-cache-mib", "1200",
+    "-fa", "on", "--jinja", "-ngl", "99", "--n-cpu-moe", "32",
     "--load-mode", "none", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU", "-ctk", "q8_0", "-ctv", "q8_0",
     "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0",
     "--spec-type", "draft-mtp", "--spec-draft-n-max", "1",
 ]
 
-# Model cũ của repo vẫn chọn được bằng ba khoá này
-ATOMICCHAT = "MODEL=atomicchat\nQUANT=IQ3_S\nLORA=1\n"
-BARTOWSKI = "MODEL=bartowski\nQUANT=IQ4_XS\n"
-ATOMICCHAT_CMD = [
-    DEFAULT_CMD[0],
-    "-m", "models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
-    "--mmproj", "models/mmproj-Qwen4-35B-A3B-F16.gguf",
-    "--lora", "models/Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf",
-] + DEFAULT_CMD[5:]
+# Ghi rõ ba khoá của model mặc định: phải ra đúng lệnh mặc định
+ATOMICCHAT = "MODEL=atomicchat\nQUANT=IQ4_XS\nLORA=1\n"
+BARTOWSKI = "MODEL=bartowski\nQUANT=IQ4_XS\nLORA=0\n"
+ATOMICCHAT_CMD = DEFAULT_CMD
 
 OVERRIDES = (
     "# chú thích\r\n"
@@ -75,7 +71,7 @@ OVERRIDES_CMD = [
     "-m", "/data/models/Qwen4-35B-A3B-Uncensored-Q8_0-00001-of-00002.gguf",
     "--mmproj", "/data/models/mmproj-Qwen4-35B-A3B-F16.gguf", "--no-mmproj-offload",
     "--host", "0.0.0.0", "--port", "9000", "--alias", "qwen4-35b-a3b", "-np", "1", "-c", "72000",
-    "-fa", "on", "--jinja", "-ngl", "99", "--n-cpu-moe", "33",
+    "-fa", "on", "--jinja", "-ngl", "99", "--n-cpu-moe", "32",
     "--load-mode", "none", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU", "-ctk", "q8_0", "-ctv", "q8_0",
     "-t", "8", "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0",
     "--verbose", "-ub", "1024",
@@ -86,9 +82,10 @@ BAD_CONFIGS = {
     "PROXY=2\n": "PROXY",
     "QUANT=FOO\n": "FOO",
     "MODEL=foo\n": "foo",
-    "QUANT=IQ3_S\n": "IQ3_S",                        # quant của model khác
-    "MODEL=atomicchat\nQUANT=IQ3_XXS\n": "IQ3_XXS",
-    "LORA=1\n": "LORA",                             # benthecarman không có LoRA kèm
+    "MODEL=benthecarman\n": "benthecarman",        # model đã bỏ 19/12: báo lỗi rõ, không tải nhầm
+    "QUANT=IQ3_XXS\n": "IQ3_XXS",                    # quant chỉ bartowski có
+    "MODEL=bartowski\nQUANT=IQ3_S\nLORA=0\n": "IQ3_S",
+    "MODEL=bartowski\nQUANT=IQ4_XS\nLORA=1\n": "LORA",   # bartowski không có LoRA kèm
     "KV_TYPE=q3\n": "q3",
     "THREADS=x\n": "THREADS",
     "this is not a pair\n": "KEY=VALUE",
@@ -275,21 +272,21 @@ class DownloadPlan(unittest.TestCase):
     def test_models_follow_config(self):
         r = self.plan("--models-only", "--quant", "Q8_0")
         self.assertEqual(self.fetched(r), [
-            "models/Qwen4-35B-A3B-uncensored-Q8_0.gguf",
-            "models/mmproj-BF16.gguf"])
-        r = self.plan("--models-only", "--quant", "Q8_0", cfg=ATOMICCHAT)
-        self.assertEqual(self.fetched(r), [
             "models/Qwen4-35B-A3B-Uncensored-Q8_0-00001-of-00002.gguf",
             "models/Qwen4-35B-A3B-Uncensored-Q8_0-00002-of-00002.gguf",
             "models/mmproj-Qwen4-35B-A3B-F16.gguf",
             "models/Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf"])
         r = self.plan("--models-only", cfg=ATOMICCHAT + "MMPROJ=0\nLORA=0\n")
         self.assertEqual(self.fetched(r), [
+            "models/Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf",
+            "models/Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf"])
+        r = self.plan("--models-only", "--quant", "IQ3_S")  # quant 3-bit vẫn chọn được
+        self.assertEqual(self.fetched(r)[:2], [
             "models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf",
             "models/Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00002-of-00002.gguf"])
-        r = self.plan("--models-only", "--quant", "IQ3_S")  # quant không có trong model mặc định
+        r = self.plan("--models-only", "--quant", "IQ3_XXS")  # quant không có trong model mặc định
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("IQ3_S", r.stderr)
+        self.assertIn("IQ3_XXS", r.stderr)
 
     def test_bartowski_paths(self):
         r = self.plan("--models-only", cfg=BARTOWSKI)
@@ -308,8 +305,8 @@ class DownloadPlan(unittest.TestCase):
         with open(os.path.join(ROOT, "scripts", "models.tsv"), encoding="utf-8") as f:
             src = dict((m, (repo, rev)) for m, repo, rev in re.findall(
                 r"^#\s+(\w+)\s+= (\S+) @ ([0-9a-f]{40})", f.read(), re.M))
-        self.assertEqual(sorted(src), ["atomicchat", "bartowski", "benthecarman"])
-        for model, cfg in (("benthecarman", ""), ("atomicchat", ATOMICCHAT), ("bartowski", BARTOWSKI)):
+        self.assertEqual(sorted(src), ["atomicchat", "bartowski"])
+        for model, cfg in (("atomicchat", ""), ("bartowski", BARTOWSKI)):
             with self.subTest(model=model):
                 r = self.plan("--models-only", cfg=cfg)
                 urls = [line.split()[1] for line in r.stdout.splitlines() if line.startswith("fetch ")]
@@ -323,7 +320,7 @@ class DataTables(unittest.TestCase):
             return [line.rstrip("\n").split("\t") for line in f if not line.startswith("#")]
 
     def test_models_table(self):
-        quants, sha_of = {"benthecarman": {}, "atomicchat": {}, "bartowski": {}}, {}
+        quants, sha_of = {"atomicchat": {}, "bartowski": {}}, {}
         for model, kind, file, size, sha in self.rows("models.tsv"):
             self.assertRegex(sha, r"^[0-9a-f]{64}$")
             self.assertTrue(size.isdigit())
@@ -331,8 +328,6 @@ class DataTables(unittest.TestCase):
             self.assertNotRegex(file, r"(^|/)\.\.(/|$)|^/|\\")  # đường dẫn tương đối, không thoát khỏi MODELS_DIR
             if not kind.startswith(("mmproj", "lora")):
                 quants[model].setdefault(kind, []).append(file)
-        for kind, files in quants["benthecarman"].items():  # một file gồm cả bảng n-gram và MTP
-            self.assertEqual(files, [f"Qwen4-35B-A3B-uncensored-{kind}.gguf"])
         p = "OpenUncensored_Qwen4-35B-A3B-Uncensored-"
         for kind, files in quants["bartowski"].items():  # một file, hoặc hai phần trong thư mục con giữ nguyên dưới MODELS_DIR
             self.assertIn(files, ([f"{p}{kind}.gguf"],

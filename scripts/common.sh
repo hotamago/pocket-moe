@@ -7,8 +7,7 @@ LLAMA_TAG="b13269"
 # hf_source MODEL: in "repo revision" trên Hugging Face. Revision cố định, mã băm từng file ở scripts/models.tsv.
 hf_source() {
     case "$1" in
-        benthecarman) echo "benthecarman/Qwen4-35B-A3B-uncensored-GGUF 1ed97fb673601c5435008a3602231362153a6417" ;;
-        atomicchat) echo "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF 4facfd43a2c7e86ceca5197a7a20f86cee0939b5" ;;
+        atomicchat) echo "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF dbc6fe05b1d4f517c2a7f166f092b7ff91c844fd" ;;
         bartowski) echo "bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF e5f9144f581c49e996fcd679039991ca77d894e1" ;;
         *) return 1 ;;
     esac
@@ -77,7 +76,7 @@ load_config() {
     if [ -n "$CFG_THREADS" ]; then _need_int CFG_THREADS THREADS; fi
     case "$CFG_KV_TYPE" in f16|bf16|q8_0|q5_1|q5_0|q4_1|q4_0|iq4_nl) ;; *) die "KV_TYPE lạ: $CFG_KV_TYPE" ;; esac
     case "$CFG_LOAD_MODE" in none|mmap|mlock|mmap+mlock|dio) ;; *) die "LOAD_MODE lạ: $CFG_LOAD_MODE" ;; esac
-    hf_source "$CFG_MODEL" >/dev/null || die "MODEL lạ: $CFG_MODEL (benthecarman | atomicchat | bartowski)"
+    hf_source "$CFG_MODEL" >/dev/null || die "MODEL lạ: $CFG_MODEL (atomicchat | bartowski)"
     need_quant "$CFG_QUANT"
     if [ "$CFG_LORA" = 1 ]; then
         model_file lora >/dev/null || die "LORA=1 nhưng MODEL=$CFG_MODEL không có LoRA kèm theo (đặt LORA=0)"

@@ -1,20 +1,11 @@
 # Các file GGUF theo từng model (cột model = khoá MODEL trong config).
-# Repo HF và revision cố định (hàm hf_source trong scripts/common.sh giữ đúng hai cặp này):
-#   benthecarman = benthecarman/Qwen4-35B-A3B-uncensored-GGUF @ 1ed97fb673601c5435008a3602231362153a6417 (bản v2)
-#   atomicchat   = AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF @ 4facfd43a2c7e86ceca5197a7a20f86cee0939b5 (bản v6 ở gốc repo)
+# Repo HF và revision cố định (hàm hf_source trong scripts/common.sh giữ đúng các cặp này):
+#   atomicchat   = AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF @ dbc6fe05b1d4f517c2a7f166f092b7ff91c844fd (tag v6; GGUF, Repair LoRA, mmproj giống hệt nhánh main 17/12)
 #   bartowski    = bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF @ e5f9144f581c49e996fcd679039991ca77d894e1
 #                  (OpenUncensored, imatrix của bartowski; Q6_K_L / Q8_0 hai phần trong thư mục con, giữ nguyên dưới MODELS_DIR)
 # Mã băm lấy từ API Hugging Face (lfs.sha256). File đầu của mỗi quant là file truyền cho -m. kind "mmproj" / "lora" là
 # file dùng khi MMPROJ=1 / LORA=1; model không có dòng "lora" thì không dùng được LORA=1.
 # model	kind	file	size_bytes	sha256
-benthecarman	IQ2_XXS	Qwen4-35B-A3B-uncensored-IQ2_XXS.gguf	23691100896	157af7e15af1232edd4e84f802fa3f6fff5aa9fb86ecdab557a5dad2efecd90a
-benthecarman	IQ3_XXS	Qwen4-35B-A3B-uncensored-IQ3_XXS.gguf	27623752416	d73d38df1b7355dcc1d9ea3599ce39916463bfbe5fe6a3b1fbb2c7a507053a4a
-benthecarman	IQ4_XS	Qwen4-35B-A3B-uncensored-IQ4_XS.gguf	32376220384	43af4374a396d8bbf516a8f36b0d4265cec32729ae2c396c5fe8e707f9dcf889
-benthecarman	Q4_K_M	Qwen4-35B-A3B-uncensored-Q4_K_M.gguf	34861730528	565f0b8b0ab6e79511dc26bdbf5967168d8c993f4e6d639a72d9e3e64b1d94de
-benthecarman	Q5_K_M	Qwen4-35B-A3B-uncensored-Q5_K_M.gguf	40845880032	7f9d553eaec1afe0d5ddbfaac249113a7aa0e5120013883bd6b87f7428392a9c
-benthecarman	Q6_K	Qwen4-35B-A3B-uncensored-Q6_K.gguf	52164149984	ccbcc5627fa7bce2a8bceaeaca0d66b1b38940785784e00accac3600eb0495c3
-benthecarman	Q8_0	Qwen4-35B-A3B-uncensored-Q8_0.gguf	60163574272	d6908c8af442f3328f00ee57272c5f23f6d89e69193bf603157552a0f4e3187d
-benthecarman	mmproj	mmproj-BF16.gguf	902822144	440b01e88804b1e0b3063383347ab1c602248ea56974235c5b11f7d6cc2e6696
 atomicchat	IQ2_XXS	Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00001-of-00002.gguf	11619170592	826c0e808837462bef133e96af5e3d32d36ad73d2b55aa73287af796e2ae1597
 atomicchat	IQ2_XXS	Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf	11520258240	49b857ad091ade192fedea77effbb613853803ec78cfef2a021d0502106ad089
 atomicchat	IQ2_XS	Qwen4-35B-A3B-Uncensored-AD-IQ2_XS-00001-of-00002.gguf	12709689632	ea8aebb0039f5473b6c36191a45b71465df6c14935201aea24a77a38cac508ba
