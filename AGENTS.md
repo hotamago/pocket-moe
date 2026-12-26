@@ -288,7 +288,8 @@ GQA 32/2 head, SWA 2048 ở 3/4 số tầng nên KV nhỏ. Edit uncensored đã 
 mmproj 3,85 GB để trên CPU (`MMPROJ_OFFLOAD=0`) vì không vừa VRAM cùng model.
 
 Đo 26/12/2026 bằng `tools/bench.py` trên máy Ubuntu 26.04 + RTX 4070 SUPER 12 GB (PCIe 4 x16), llama.cpp `b13718`,
-ctx 131072, KV q8_0, 4 prompt × 500 token:
+ctx 131072, KV q8_0, 4 prompt × 500 token (config chạy thật dùng KV q4_0 — q8_0 không nạp nổi khi app desktop chiếm
+~850 MiB VRAM; q4_0 nhả ~230 MiB, 52 tầng vẫn 32,0 tok/s, prefill ~1480 tok/s, VRAM đỉnh 11 477 MiB):
 
 | Tầng trên GPU | tok/s | Prefill | VRAM đỉnh | RAM trống thấp nhất |
 |---|---|---|---|---|
