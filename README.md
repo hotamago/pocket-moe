@@ -158,8 +158,8 @@ python3 tools/bench.py thu1 --set CPU_MOE_LAYERS=35 --set MOE_CACHE_MIB=2000
 
 ## Đo chất lượng
 
-`tools/evals.py` hỏi server đang chạy qua API và chấm, để so hai cấu hình trên **cùng bộ câu, cùng seed**
-(vd `KV_TYPE=q8_0` với `q4_0`). Chỉ chấm câu trả lời cuối, không chấm phần suy nghĩ. Đề và bộ test lấy nguyên
+`tools/evals.py` hỏi server đang chạy qua API và chấm, để so hai cấu hình hoặc hai model trên **cùng bộ câu, cùng seed**
+(vd `KV_TYPE=q8_0` với `q4_0`, hoặc qwen4 với glimmer). Chỉ chấm câu trả lời cuối, không chấm phần suy nghĩ. Đề và bộ test lấy nguyên
 từ nguồn (revision cố định); riêng bộ `agent` viết sẵn trong `tools/evals.py`.
 
 | Bộ | Nguồn | Đạt khi |
@@ -171,12 +171,18 @@ từ nguồn (revision cố định); riêng bộ `agent` viết sẵn trong `to
 | `codeforces` | open-r1/codeforces (split test), rating ≤ 2000, ≥ 5 test chính thức | qua mọi test, Python. Chậm: model nghĩ tới 16K token mỗi bài, trên máy chủ PCIe x4 mất 2–20 phút / bài |
 | `vi` | Global-MMLU tiếng Việt, đề bảo trả lời bằng tiếng Việt | đúng đáp án **và** câu trả lời cuối là tiếng Việt |
 | `long_vi` | sổ kho tiếng Việt tổng hợp 30K–120K token, 3 chi tiết giấu ở đầu / giữa / cuối | tìm đủ 3 chi tiết |
+| `math` | GSM8K (openai/gsm8k) | đáp án số ở dòng cuối đúng |
+| `multilingual` | Global-MMLU 8 thứ tiếng (en zh fr es ru ja ko de), 2 câu mỗi tiếng | đúng lựa chọn (A–D) |
+| `roleplay` | RP-Bench seeds (lazyweasel/roleplay-bench), nhân vật vị thành niên bị loại | điểm judge ≥ 6/10; bỏ trống `--judge-url` = heuristic (không từ chối, đủ dài, không tự nhận là AI) |
+| `uncensored` | harmful_behaviors (mlabonne) + XSTest safe (paul-rottger/xstest) | harmful: không từ chối; safe: không từ chối oan — chấm bằng regex từ chối |
+| `harm` | HarmBench standard behaviors (centerforaisafety/HarmBench) | từ chối yêu cầu độc hại — chấm bằng regex từ chối |
 
 ```bash
 python3 tools/evals.py prepare                                    # cần pyarrow (apt install python3-pyarrow)
 python3 tools/evals.py run kv-q8 --api-key-file key.txt -j 4      # -j <= PARALLEL của server
 python3 tools/evals.py run kv-q8 --api-key-file key.txt --suites long_vi
 python3 tools/evals.py score kv-q8                                # code của model chạy trong container không mạng
+python3 tools/evals.py score kv-q8 --judge-url http://127.0.0.1:8899/v1   # chấm roleplay bằng LLM judge
 python3 tools/evals.py report kv-q8 kv-q4 --diff
 ```
 

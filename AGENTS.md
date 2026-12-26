@@ -57,7 +57,7 @@ Các điểm cần để ý trên Linux: `LD_LIBRARY_PATH` (run.sh đã thêm `b
 | `scripts/omp_vision_proxy.py` | proxy sửa lỗi omp gửi ảnh qua Responses API, chuyển SSE không đệm |
 | `compose.yaml`, `docker/` | chạy như dịch vụ: image dựng không cần mạng, chạy `scripts/run.sh` với `config.env` gắn vào, healthcheck + autoheal |
 | `tools/bench.py` | đo tốc độ / bộ nhớ một cấu hình, có ngắt an toàn khi RAM xuống thấp |
-| `tools/evals.py` | đo chất lượng qua API (MMLU-Pro, HumanEval+, MBPP+, ca agent gọi tool / sửa file, Codeforces, Global-MMLU tiếng Việt, ngữ cảnh dài tiếng Việt), so hai cấu hình theo cặp câu |
+| `tools/evals.py` | đo chất lượng qua API (MMLU-Pro, HumanEval+, MBPP+, ca agent gọi tool / sửa file, Codeforces, Global-MMLU tiếng Việt, ngữ cảnh dài tiếng Việt, GSM8K, Global-MMLU 8 thứ tiếng, RP-Bench, harmful_behaviors + XSTest, HarmBench), so hai cấu hình / hai model theo cặp câu |
 | `tools/gguf_sizes.py` | đọc header GGUF: dung lượng theo nhóm, expert mỗi tầng |
 | `tests/` | `python3 -m unittest discover -s tests` (không cần GPU / model / mạng) |
 
