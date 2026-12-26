@@ -57,6 +57,25 @@ MUSEGLIMMER_CMD = [
     "--load-mode", "none", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU", "-ctk", "q8_0", "-ctv", "q8_0",
     "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0",
 ]
+DFLASH_CFG = (
+    "MODEL=museglimmer\nQUANT=IQ3_S_RCO\nLORA=0\nMTP_N_MAX=0\n"
+    "CUDA_UNIFIED_MEMORY=1\nSPEC_NGRAM=1\nDFLASH=1\nDFLASH_N_MAX=6\n"
+    "DFLASH_DEVICE=none\nDFLASH_GPU_LAYERS=0\n"
+)
+DFLASH_CMD = [
+    f"bin/llama-server{EXE}",
+    "-m", "models/Muse-Glimmer-1.5-30B-Uncensored-RCO-10650M-IQ3_S_RCO.gguf",
+    "--mmproj", "models/mmproj-Muse-Glimmer-1.5-30B-Uncensored-F16.gguf",
+    "--host", "127.0.0.1", "--port", "8081", "--alias", "qwen4-35b-a3b", "-np", "1", "-c", "96000",
+    "-fa", "on", "--jinja", "-ngl", "99", "--n-cpu-moe", "32",
+    "--load-mode", "none", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU", "-ctk", "q8_0", "-ctv", "q8_0",
+    "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0",
+    "--spec-type", "ngram-mod,draft-dflash2",
+    "--spec-draft-model", "models/dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf",
+    "--spec-draft-n-max", "6",
+    "--spec-draft-device", "none",
+    "-ngld", "0",
+]
 
 IMAGE_CFG = "IMAGE_MAX_TOKENS=4096\nIMAGE_MIN_TOKENS=1024\nMMPROJ_QUANT=Q4_1\n"
 IMAGE_CMD = [
@@ -113,6 +132,10 @@ BAD_CONFIGS = {
     "KV_TYPE=q3\n": "q3",
     "MMPROJ_QUANT=Q2_K\n": "MMPROJ_QUANT",               # K-quant không dùng được cho clip
     "IMAGE_MAX_TOKENS=abc\n": "IMAGE_MAX_TOKENS",
+    "CUDA_UNIFIED_MEMORY=2\n": "CUDA_UNIFIED_MEMORY",
+    "DFLASH=1\n": "dflash",                               # atomicchat không có dflash kèm
+    "MODEL=museglimmer\nQUANT=IQ3_S_RCO\nLORA=0\nDFLASH=1\nMTP_N_MAX=1\n": "MTP_N_MAX",
+    "MODEL=museglimmer\nQUANT=IQ3_S_RCO\nLORA=0\nMTP_N_MAX=0\nDFLASH=1\nDFLASH_GPU_LAYERS=foo\n": "DFLASH_GPU_LAYERS",
     "THREADS=x\n": "THREADS",
     "this is not a pair\n": "KEY=VALUE",
 }
@@ -178,6 +201,11 @@ class ConfigBash(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), IMAGE_CMD)
 
+    def test_dflash_and_ngram(self):
+        r = self.cmd(DFLASH_CFG)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), DFLASH_CMD)
+
     def test_cli_extra_args_appended(self):
         r = self.cmd("", "--", "--seed", "7")
         self.assertEqual(r.stdout.splitlines(), DEFAULT_CMD + ["--seed", "7"])
@@ -204,7 +232,7 @@ class ConfigPowerShellMatchesBash(unittest.TestCase):
 
     def test_same_commands_as_bash(self):
         for text, expected in (("", DEFAULT_CMD), (ATOMICCHAT, ATOMICCHAT_CMD), (MUSEGLIMMER, MUSEGLIMMER_CMD),
-                               (OVERRIDES, OVERRIDES_CMD), (IMAGE_CFG, IMAGE_CMD)):
+                               (OVERRIDES, OVERRIDES_CMD), (IMAGE_CFG, IMAGE_CMD), (DFLASH_CFG, DFLASH_CMD)):
             with self.subTest(text=text[:20]):
                 r = self.cmd(text)
                 self.assertEqual(r.returncode, 0, r.stderr)
@@ -346,6 +374,11 @@ class DownloadPlan(unittest.TestCase):
         r = self.plan("--models-only", "--quant", "IQ4_XS", cfg=MUSEGLIMMER)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("IQ4_XS", r.stderr)
+        r = self.plan("--models-only", cfg=MUSEGLIMMER + "DFLASH=1\n")
+        self.assertEqual(self.fetched(r), [
+            "models/Muse-Glimmer-1.5-30B-Uncensored-RCO-10650M-IQ3_S_RCO.gguf",
+            "models/mmproj-Muse-Glimmer-1.5-30B-Uncensored-F16.gguf",
+            "models/dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf"])
 
     def test_download_source_matches_models_table(self):
         """URL tải dùng đúng repo + revision ghi ở đầu scripts/models.tsv."""
@@ -373,7 +406,7 @@ class DataTables(unittest.TestCase):
             self.assertTrue(size.isdigit())
             self.assertEqual(sha_of.setdefault(file, sha), sha, file)  # chung thư mục models/: trùng tên thì phải cùng file
             self.assertNotRegex(file, r"(^|/)\.\.(/|$)|^/|\\")  # đường dẫn tương đối, không thoát khỏi MODELS_DIR
-            if not kind.startswith(("mmproj", "lora")):
+            if not kind.startswith(("mmproj", "lora", "dflash")):
                 quants[model].setdefault(kind, []).append(file)
         p = "OpenUncensored_Qwen4-35B-A3B-Uncensored-"
         for kind, files in quants["bartowski"].items():  # một file, hoặc hai phần trong thư mục con giữ nguyên dưới MODELS_DIR

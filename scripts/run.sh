@@ -32,7 +32,7 @@ if [ "$print_cmd" = 1 ]; then printf '%s\n' "$BIN" "${SERVER_ARGS[@]}"; exit 0; 
 cd "$Q4_ROOT"
 [ -x "$BIN" ] || [ -f "$BIN" ] || die "thiếu $BIN — chạy: bash scripts/download.sh"
 for i in "${!SERVER_ARGS[@]}"; do
-    case "${SERVER_ARGS[$i]}" in -m|--mmproj|--lora)
+    case "${SERVER_ARGS[$i]}" in -m|--mmproj|--lora|--spec-draft-model)
         f="${SERVER_ARGS[$((i + 1))]}"
         if [ ! -f "$f" ]; then
             case "$f" in */mmproj-quant/*) die "thiếu $f — chạy: bash tools/quantize_mmproj.sh $CFG_MMPROJ_QUANT" ;; esac
@@ -67,9 +67,12 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-# Khoá đi qua biến môi trường của riêng tiến trình server, không nằm trên dòng lệnh.
-if [ -n "$CFG_API_KEY" ]; then
-    LLAMA_API_KEY="$CFG_API_KEY" "$BIN" "${SERVER_ARGS[@]}" &
+# Khoá và cờ CUDA UVM đi qua biến môi trường của riêng tiến trình server, không nằm trên dòng lệnh.
+env_vars=()
+if [ -n "$CFG_API_KEY" ]; then env_vars+=("LLAMA_API_KEY=$CFG_API_KEY"); fi
+if [ "$CFG_CUDA_UNIFIED_MEMORY" = 1 ]; then env_vars+=("GGML_CUDA_ENABLE_UNIFIED_MEMORY=1"); fi
+if [ "${#env_vars[@]}" -gt 0 ]; then
+    env "${env_vars[@]}" "$BIN" "${SERVER_ARGS[@]}" &
 else
     "$BIN" "${SERVER_ARGS[@]}" &
 fi

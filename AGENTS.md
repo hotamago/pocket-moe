@@ -329,6 +329,29 @@ ctx 131072, KV q8_0, 4 prompt × 500 token (config chạy thật dùng KV q4_0 �
   grounding đúng. Đặt `IMAGE_MAX_TOKENS=4096` + `IMAGE_MIN_TOKENS=1024`: bộ đệm mã hoá ảnh tốn thêm ~700 MiB VRAM,
   nên config chạy thật hạ xuống 41 tầng expert ở RAM (thay vì 40); ảnh 4K (4121 token) 7,5 s, VRAM còn trống ~800 MiB.
 
+### CUDA UVM (`CUDA_UNIFIED_MEMORY=1`), `KV_TYPE=q8_0`, `-ngl 53`, `SPEC_NGRAM=1` và DFlash-2
+
+Đo 26/12/2026 trên RTX 4070 SUPER 12 GB (PCIe 4.0 x16, Ubuntu Linux có `nvidia_uvm`), `b13718`, `IMAGE_MAX_TOKENS=4096`, `MMPROJ_QUANT=Q8_0` (2,05 GB), `KV_TYPE=q8_0` (trừ khi ghi chú khác):
+
+| Cấu hình | Text | Code refactor (prefill) | Ảnh 4K (4250 tok) | Text sau 4K | RAM trống thấp nhất |
+|---|---:|---:|---:|---:|---:|
+| Q8_0 30L, không UVM, KV `q4_0` | 7,3 tok/s | — | 19,2 s | — | 17,6 GB |
+| Q8_0 52L, UVM, KV `q4_0` | 32,8 tok/s | — | 12,0 s (decode 31,8) | 33,2 tok/s | 7,8 GB |
+| F16 gốc (3,85 GB) 52L, UVM, KV `q4_0` | 32,9 tok/s | — | 12,6 s (decode 32,1) | 32,9 tok/s | 6,4 GB |
+| Q8_0 52L, UVM, `q8_0`, `ngram-mod` | 32,0 tok/s | 33,3 tok/s (1156 pps) | 11,8 s (decode 31,1) | 38,2 tok/s | 8,4 GB |
+| **Q8_0 53L, UVM, `q8_0`, `ngram-mod`** | **39,6 tok/s** | **40,4 tok/s (1250 pps)** | **11,4 s (decode 37,7)** | **39,0 tok/s** | **8,8 GB** |
+| Q8_0 53L, UVM, `q8_0`, `ngram-mod`, `-ub 1024` | 38,9 tok/s | 41,5 tok/s (1376 pps) | 11,6 s (decode 37,5) | 39,7 tok/s | 8,9 GB |
+| DFlash-2 CPU (`--spec-draft-device none`), 52L | 12,1 tok/s | 189,3 tok/s *(ngram 241/241)* | 16,5 s (decode 23,7) | 13,9 tok/s | 6,8 GB |
+| DFlash-2 GPU, 52L, ctx 131K | 5,2 tok/s | 5,8 tok/s | 18,1 s (decode 5,3) | 5,0 tok/s | 6,5 GB |
+| DFlash-2 GPU, 44L, ctx 64K | 7,6 tok/s | 110,2 tok/s *(ngram 241/241)* | 14,6 s (decode 13,4) | 9,8 tok/s | 7,5 GB |
+| DFlash-2 GPU, 46L, ctx 64K (bỏ ngram) | 8,6 tok/s | 13,1 tok/s | 15,0 s (decode 10,6) | 14,1 tok/s | 7,4 GB |
+
+- **UVM giải quyết triệt để nút cổ chai ảnh của model dense 12 GB**: cả 53/53 tầng LLM (kể cả `output.weight` 569 MiB) nằm gọn trên GPU, `mmproj` chỉ di chuyển trang RAM↔VRAM qua PCIe 4.0 x16 khi mã hoá ảnh. Ngay cả `mmproj` F16 gốc 3,85 GB cũng chạy mượt (12,6 s ảnh 4K, 32,9 tok/s text).
+- **`-ngl 53` nhanh hơn `-ngl 52` ~24%** (39,6 so với 32,0 tok/s) vì đưa nốt `output.weight` (569 MiB) từ `CUDA_Host` lên GPU; prefill 12K token đạt 1586 tok/s, decode 38,6 tok/s, đúng 7/7 câu hỏi ảnh (`text`, `table`, `grid`, `4k`).
+- **Áp lực VRAM ngoài (`cudaMalloc + cudaMemset`, 52L + KV `q4_0` + UVM)**: tiến trình ngoài xin được đủ 512 / 1024 / 2048 / 3072 MiB (`rc=0`, không OOM). Ở +512 và +1024 MiB text vẫn giữ ~32,8–33,1 tok/s (UVM đẩy `mmproj` rảnh sang RAM trước); từ +2048 MiB trở lên LLM bị đẩy sang RAM và dính LRU thrashing (~1,3 tok/s). Tắt tiến trình ngoài là hồi ngay về ~33 tok/s.
+- **DFlash-2 (`dflash-Muse-Glimmer-1.5-30B-Q4_0.gguf`, 1,45 GiB) không phù hợp card 12 GB**: chạy CPU thì draft quá chậm (12,1 tok/s text); chạy GPU thì cùng 52–53 tầng bị LRU thrashing (5,2 tok/s), còn hạ xuống 44–46 tầng để chứa draft thì bước verify của model dense trên CPU tụt còn 7,6–8,6 tok/s. Repo vẫn giữ khoá `DFLASH=1` cho máy có VRAM ≥ 16–24 GB.
+- **`SPEC_NGRAM=1` (`ngram-mod`) miễn phí VRAM**: không làm chậm khi không khớp, và tăng vọt (lên 116–189 tok/s) khi output lặp lại khối code/văn bản có sẵn trong prompt.
+
 ## KV cache q4_0 hay q8_0
 
 Phép so này làm với AtomicChat IQ3_S + Repair LoRA; chưa lặp lại với benthecarman. Đo trên máy chủ Linux bằng `tools/evals.py`: cùng bản build, cùng GGUF IQ3_S + Repair LoRA, MTP 1, context mỗi

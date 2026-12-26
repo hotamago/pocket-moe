@@ -164,6 +164,28 @@ def server_cmd(args):
     return [x for x in r.stdout.splitlines() if x != ""]
 
 
+def read_effective_key(config_path, overrides, key):
+    val = None
+    paths = [os.path.join(ROOT, "config.example.env")]
+    if config_path and os.path.isfile(config_path):
+        paths.append(config_path)
+    raw_lines = []
+    for p in paths:
+        with open(p, encoding="utf-8") as f:
+            raw_lines.extend(f.readlines())
+    raw_lines.extend(overrides)
+    for raw in raw_lines:
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        if k.strip() != key:
+            continue
+        v = v.split(" #", 1)[0].split("\t#", 1)[0].strip().strip('"').strip("'")
+        val = v
+    return val
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("name")
@@ -187,6 +209,9 @@ def main():
     res = {"name": args.name, "set": args.set, "time": time.strftime("%Y-%m-%d %H:%M:%S")}
     env = dict(os.environ)
     env.pop("LLAMA_API_KEY", None)
+    base_cfg = args.config or os.path.join(ROOT, "config.env")
+    if read_effective_key(base_cfg, args.set, "CUDA_UNIFIED_MEMORY") == "1":
+        env["GGML_CUDA_ENABLE_UNIFIED_MEMORY"] = "1"
     if not WINDOWS:
         bindir = os.path.join(ROOT, os.path.dirname(cmd[0]))
         env["LD_LIBRARY_PATH"] = bindir + (":" + env["LD_LIBRARY_PATH"] if env.get("LD_LIBRARY_PATH") else "")

@@ -74,22 +74,28 @@ if ($Config -eq "" -and (Test-Path -LiteralPath (Join-Path $Root "config.env")))
 if ($Config -ne "") { Read-ConfigFile $Config $false }
 $ConfigFile = if ($Config -ne "") { $Config } else { Join-Path $Root "config.example.env" }
 $C = $script:Cfg
-foreach ($k in "CTX", "CPU_MOE_LAYERS", "MOE_CACHE_MIB", "GPU_LAYERS", "MTP_N_MAX", "PARALLEL", "PORT", "INTERNAL_PORT") {
+foreach ($k in "CTX", "CPU_MOE_LAYERS", "MOE_CACHE_MIB", "GPU_LAYERS", "MTP_N_MAX", "DFLASH_N_MAX", "PARALLEL", "PORT", "INTERNAL_PORT") {
     if ($C[$k] -notmatch '^[0-9]+$') { Stop-WithError "$k phải là số nguyên không âm, đang là '$($C[$k])'" }
 }
-foreach ($k in "LORA", "MMPROJ", "MMPROJ_OFFLOAD", "PROXY") {
+foreach ($k in "LORA", "MMPROJ", "MMPROJ_OFFLOAD", "PROXY", "CUDA_UNIFIED_MEMORY", "SPEC_NGRAM", "DFLASH") {
     if ($C[$k] -notmatch '^[01]$') { Stop-WithError "$k phải là 0 hoặc 1, đang là '$($C[$k])'" }
 }
 if ($C.THREADS -ne "" -and $C.THREADS -notmatch '^[0-9]+$') { Stop-WithError "THREADS phải là số nguyên không âm, đang là '$($C.THREADS)'" }
 foreach ($k in "IMAGE_MAX_TOKENS", "IMAGE_MIN_TOKENS") {
     if ($C[$k] -ne "" -and $C[$k] -notmatch '^[0-9]+$') { Stop-WithError "$k phải là số nguyên không âm, đang là '$($C[$k])'" }
 }
+if ($C.DFLASH_DEVICE -ne "" -and $C.DFLASH_DEVICE -cnotmatch '^[A-Za-z0-9_,:-]+$') { Stop-WithError "DFLASH_DEVICE không hợp lệ: '$($C.DFLASH_DEVICE)'" }
+if ($C.DFLASH_GPU_LAYERS -ne "" -and $C.DFLASH_GPU_LAYERS -cnotmatch '^([0-9]+|auto|all)$') { Stop-WithError "DFLASH_GPU_LAYERS phải là số nguyên không âm, auto hoặc all, đang là '$($C.DFLASH_GPU_LAYERS)'" }
 if (@("", "Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0") -cnotcontains $C.MMPROJ_QUANT) { Stop-WithError "MMPROJ_QUANT lạ: $($C.MMPROJ_QUANT) (Q4_0|Q4_1|Q5_0|Q5_1|Q8_0 hoặc để trống)" }
 if (@("f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl") -cnotcontains $C.KV_TYPE) { Stop-WithError "KV_TYPE lạ: $($C.KV_TYPE)" }
 if (@("none", "mmap", "mlock", "mmap+mlock", "dio") -cnotcontains $C.LOAD_MODE) { Stop-WithError "LOAD_MODE lạ: $($C.LOAD_MODE)" }
 if (@("atomicchat", "bartowski", "museglimmer") -cnotcontains $C.MODEL) { Stop-WithError "MODEL lạ: $($C.MODEL) (atomicchat | bartowski | museglimmer)" }
 if (-not (Get-ModelFile $C.QUANT)) { Stop-WithError "QUANT lạ: $($C.QUANT) (MODEL=$($C.MODEL) không có quant này, xem scripts/models.tsv)" }
 if ($C.LORA -eq "1" -and -not (Get-ModelFile "lora")) { Stop-WithError "LORA=1 nhưng MODEL=$($C.MODEL) không có LoRA kèm theo (đặt LORA=0)" }
+if ($C.DFLASH -eq "1") {
+    if (-not (Get-ModelFile "dflash")) { Stop-WithError "DFLASH=1 nhưng MODEL=$($C.MODEL) không có dflash kèm theo (đặt DFLASH=0)" }
+    if ($C.MTP_N_MAX -ne "0") { Stop-WithError "không dùng đồng thời MTP_N_MAX>0 và DFLASH=1 (đặt MTP_N_MAX=0)" }
+}
 
 # ---- dựng lệnh llama-server (cùng thứ tự với build_server_args trong common.sh) ----
 if ($C.PROXY -eq "1") { $SrvHost = "127.0.0.1"; $SrvPort = $C.INTERNAL_PORT } else { $SrvHost = $C.HOST; $SrvPort = $C.PORT }
@@ -113,7 +119,18 @@ $A.AddRange([string[]]@("--load-mode", $C.LOAD_MODE, "--lazy-mode", "on", "-ot",
         "-ctk", $C.KV_TYPE, "-ctv", $C.KV_TYPE))
 if ($C.THREADS -ne "") { $A.AddRange([string[]]@("-t", $C.THREADS)) }
 $A.AddRange([string[]]@("--temp", $C.TEMP, "--top-p", $C.TOP_P, "--top-k", $C.TOP_K, "--min-p", $C.MIN_P))
-if ([int]$C.MTP_N_MAX -gt 0) { $A.AddRange([string[]]@("--spec-type", "draft-mtp", "--spec-draft-n-max", $C.MTP_N_MAX)) }
+$SpecTypes = New-Object System.Collections.Generic.List[string]
+if ($C.SPEC_NGRAM -eq "1") { $SpecTypes.Add("ngram-mod") }
+if ([int]$C.MTP_N_MAX -gt 0) { $SpecTypes.Add("draft-mtp") }
+if ($C.DFLASH -eq "1") { $SpecTypes.Add("draft-dflash2") }
+if ($SpecTypes.Count -gt 0) { $A.AddRange([string[]]@("--spec-type", ($SpecTypes -join ","))) }
+if ([int]$C.MTP_N_MAX -gt 0) { $A.AddRange([string[]]@("--spec-draft-n-max", $C.MTP_N_MAX)) }
+if ($C.DFLASH -eq "1") {
+    $A.AddRange([string[]]@("--spec-draft-model", (Join-ConfigPath $C.MODELS_DIR (Get-ModelFile "dflash")),
+            "--spec-draft-n-max", $C.DFLASH_N_MAX))
+    if ($C.DFLASH_DEVICE -ne "") { $A.AddRange([string[]]@("--spec-draft-device", $C.DFLASH_DEVICE)) }
+    if ($C.DFLASH_GPU_LAYERS -ne "") { $A.AddRange([string[]]@("-ngld", $C.DFLASH_GPU_LAYERS)) }
+}
 if ($C.EXTRA_ARGS -ne "") { $A.AddRange([string[]]($C.EXTRA_ARGS -split '\s+' | Where-Object { $_ -ne "" })) }
 if ($Extra) { $A.AddRange([string[]]$Extra) }
 $Bin = Join-ConfigPath $C.BIN_DIR $(if ($OnWindows) { "llama-server.exe" } else { "llama-server" })
@@ -124,7 +141,7 @@ if ($PrintCmd) { Write-Output $Bin; foreach ($x in $A) { Write-Output $x }; exit
 Set-Location -LiteralPath $Root
 if (-not (Test-Path -LiteralPath $Bin)) { Stop-WithError "thiếu $Bin - chạy: bash scripts/download.sh (Git Bash)" }
 for ($i = 0; $i -lt $A.Count - 1; $i++) {
-    if (@("-m", "--mmproj", "--lora") -contains $A[$i] -and -not (Test-Path -LiteralPath $A[$i + 1])) {
+    if (@("-m", "--mmproj", "--lora", "--spec-draft-model") -contains $A[$i] -and -not (Test-Path -LiteralPath $A[$i + 1])) {
         if ($A[$i + 1] -like "*/mmproj-quant/*") {
             Stop-WithError "thiếu $($A[$i + 1]) - chạy: bash tools/quantize_mmproj.sh $($C.MMPROJ_QUANT) (Git Bash)"
         }
@@ -176,6 +193,7 @@ if ($C.PROXY -eq "1") { Write-Host "    proxy $($C.HOST):$($C.PORT) -> 127.0.0.1
 
 $SrvEnv = @{}
 if ($C.API_KEY -ne "") { $SrvEnv["LLAMA_API_KEY"] = $C.API_KEY }   # không nằm trên dòng lệnh
+if ($C.CUDA_UNIFIED_MEMORY -eq "1") { $SrvEnv["GGML_CUDA_ENABLE_UNIFIED_MEMORY"] = "1" }
 $BinFull = (Resolve-Path -LiteralPath $Bin).Path
 $server = $null; $proxy = $null
 try {

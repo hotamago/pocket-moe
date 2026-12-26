@@ -72,11 +72,17 @@ load_config() {
     if [ -n "$user_cfg" ]; then _cfg_parse "$user_cfg" 0; fi
     CONFIG_FILE="${user_cfg:-$Q4_ROOT/config.example.env}"
     local k
-    for k in CTX CPU_MOE_LAYERS MOE_CACHE_MIB GPU_LAYERS MTP_N_MAX PARALLEL PORT INTERNAL_PORT; do _need_int "CFG_$k" "$k"; done
-    for k in LORA MMPROJ MMPROJ_OFFLOAD PROXY; do _need_bool "CFG_$k" "$k"; done
+    for k in CTX CPU_MOE_LAYERS MOE_CACHE_MIB GPU_LAYERS MTP_N_MAX DFLASH_N_MAX PARALLEL PORT INTERNAL_PORT; do _need_int "CFG_$k" "$k"; done
+    for k in LORA MMPROJ MMPROJ_OFFLOAD PROXY CUDA_UNIFIED_MEMORY SPEC_NGRAM DFLASH; do _need_bool "CFG_$k" "$k"; done
     if [ -n "$CFG_THREADS" ]; then _need_int CFG_THREADS THREADS; fi
     if [ -n "$CFG_IMAGE_MAX_TOKENS" ]; then _need_int CFG_IMAGE_MAX_TOKENS IMAGE_MAX_TOKENS; fi
     if [ -n "$CFG_IMAGE_MIN_TOKENS" ]; then _need_int CFG_IMAGE_MIN_TOKENS IMAGE_MIN_TOKENS; fi
+    if [ -n "$CFG_DFLASH_DEVICE" ] && [[ ! "$CFG_DFLASH_DEVICE" =~ ^[A-Za-z0-9_,:-]+$ ]]; then
+        die "DFLASH_DEVICE không hợp lệ: '$CFG_DFLASH_DEVICE'"
+    fi
+    if [ -n "$CFG_DFLASH_GPU_LAYERS" ] && [[ ! "$CFG_DFLASH_GPU_LAYERS" =~ ^([0-9]+|auto|all)$ ]]; then
+        die "DFLASH_GPU_LAYERS phải là số nguyên không âm, auto hoặc all, đang là '$CFG_DFLASH_GPU_LAYERS'"
+    fi
     case "$CFG_MMPROJ_QUANT" in ""|Q4_0|Q4_1|Q5_0|Q5_1|Q8_0) ;; *) die "MMPROJ_QUANT lạ: $CFG_MMPROJ_QUANT (Q4_0|Q4_1|Q5_0|Q5_1|Q8_0 hoặc để trống)" ;; esac
     case "$CFG_KV_TYPE" in f16|bf16|q8_0|q5_1|q5_0|q4_1|q4_0|iq4_nl) ;; *) die "KV_TYPE lạ: $CFG_KV_TYPE" ;; esac
     case "$CFG_LOAD_MODE" in none|mmap|mlock|mmap+mlock|dio) ;; *) die "LOAD_MODE lạ: $CFG_LOAD_MODE" ;; esac
@@ -84,6 +90,10 @@ load_config() {
     need_quant "$CFG_QUANT"
     if [ "$CFG_LORA" = 1 ]; then
         model_file lora >/dev/null || die "LORA=1 nhưng MODEL=$CFG_MODEL không có LoRA kèm theo (đặt LORA=0)"
+    fi
+    if [ "$CFG_DFLASH" = 1 ]; then
+        model_file dflash >/dev/null || die "DFLASH=1 nhưng MODEL=$CFG_MODEL không có dflash kèm theo (đặt DFLASH=0)"
+        [ "$CFG_MTP_N_MAX" = 0 ] || die "không dùng đồng thời MTP_N_MAX>0 và DFLASH=1 (đặt MTP_N_MAX=0)"
     fi
 }
 
@@ -128,7 +138,21 @@ build_server_args() {
                   -ctk "$CFG_KV_TYPE" -ctv "$CFG_KV_TYPE")
     if [ -n "$CFG_THREADS" ]; then SERVER_ARGS+=(-t "$CFG_THREADS"); fi
     SERVER_ARGS+=(--temp "$CFG_TEMP" --top-p "$CFG_TOP_P" --top-k "$CFG_TOP_K" --min-p "$CFG_MIN_P")
-    if [ "$CFG_MTP_N_MAX" -gt 0 ]; then SERVER_ARGS+=(--spec-type draft-mtp --spec-draft-n-max "$CFG_MTP_N_MAX"); fi
+    local spec_types=()
+    if [ "$CFG_SPEC_NGRAM" = 1 ]; then spec_types+=(ngram-mod); fi
+    if [ "$CFG_MTP_N_MAX" -gt 0 ]; then spec_types+=(draft-mtp); fi
+    if [ "$CFG_DFLASH" = 1 ]; then spec_types+=(draft-dflash2); fi
+    if [ "${#spec_types[@]}" -gt 0 ]; then
+        local IFS=,
+        SERVER_ARGS+=(--spec-type "${spec_types[*]}")
+    fi
+    if [ "$CFG_MTP_N_MAX" -gt 0 ]; then SERVER_ARGS+=(--spec-draft-n-max "$CFG_MTP_N_MAX"); fi
+    if [ "$CFG_DFLASH" = 1 ]; then
+        SERVER_ARGS+=(--spec-draft-model "$(join_path "$CFG_MODELS_DIR" "$(model_file dflash)")"
+                      --spec-draft-n-max "$CFG_DFLASH_N_MAX")
+        if [ -n "$CFG_DFLASH_DEVICE" ]; then SERVER_ARGS+=(--spec-draft-device "$CFG_DFLASH_DEVICE"); fi
+        if [ -n "$CFG_DFLASH_GPU_LAYERS" ]; then SERVER_ARGS+=(-ngld "$CFG_DFLASH_GPU_LAYERS"); fi
+    fi
     if [ -n "$CFG_EXTRA_ARGS" ]; then read -r -a extra <<< "$CFG_EXTRA_ARGS"; SERVER_ARGS+=("${extra[@]}"); fi
     SERVER_ARGS+=("$@")
 }

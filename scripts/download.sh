@@ -82,6 +82,7 @@ model_list() {
 models="$(model_list "$quant")"
 if [ "$CFG_MMPROJ" = 1 ]; then models="$models"$'\n'"$(model_list mmproj)"; fi
 if [ "$CFG_LORA" = 1 ]; then models="$models"$'\n'"$(model_list lora)"; fi
+if [ "$CFG_DFLASH" = 1 ]; then models="$models"$'\n'"$(model_list dflash)"; fi
 
 abs_dir() { case "$1" in /*|[A-Za-z]:[\\/]*) echo "$1" ;; *) echo "$Q4_ROOT/$1" ;; esac; }
 DL="$Q4_ROOT/downloads"
