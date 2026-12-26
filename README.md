@@ -24,9 +24,12 @@ Repo không chứa model hay binary: `scripts/download.sh` tải đúng bản đ
 |---|---|---|
 | `atomicchat` (mặc định) | AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF v6, mỗi quant hai shard | `QUANT=IQ4_XS`, `LORA=1` (Repair LoRA) |
 | `bartowski` | bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF (OpenUncensored, imatrix), mỗi quant một file (Q6_K_L, Q8_0 hai phần trong thư mục con) | `QUANT=IQ4_XS`, `LORA=0` |
+| `museglimmer` | AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF (dense 28B, không MoE; edit uncensored đã nằm trong file), RCO/GSQ quants | `QUANT=IQ3_S_RCO`, `LORA=0`, `MTP_N_MAX=0`, chia GPU/CPU bằng `GPU_LAYERS` |
 
 Đặt cả ba khoá `MODEL`, `QUANT`, `LORA` trong `config.env` rồi chạy `bash scripts/download.sh --models-only`. Repair LoRA
 chỉ dành cho model của AtomicChat; `MODEL=bartowski` với `LORA=1` bị báo lỗi. AtomicChat `QUANT=IQ3_S` (nhẹ hơn ~4 GB) vẫn chọn được.
+`museglimmer` là dense (không MoE): `CPU_MOE_LAYERS` / `MOE_CACHE_MIB` không có tác dụng, chia GPU/CPU bằng `GPU_LAYERS`;
+ảnh cần llama.cpp từ bản có vision Muse-Glimmer 1.5 (repo ghim `b13718`).
 
 **Cập nhật từ bản repo trước 19/12/2026:** model `benthecarman` (mặc định 15-19/12) đã bỏ khỏi repo, `config.env` còn
 `MODEL=benthecarman` sẽ bị báo "MODEL lạ". Đặt `MODEL=atomicchat`, `QUANT=IQ4_XS`, `LORA=1`, chỉnh `CPU_MOE_LAYERS` theo
@@ -89,7 +92,7 @@ Cả Windows lẫn Linux (chạy thẳng và Docker) đã chạy thật; xem b�
 git clone https://github.com/hotamago/pocket-moe.git
 cd pocket-moe
 cp config.example.env config.env      # sửa theo máy, xem chú thích trong file
-bash scripts/download.sh              # llama.cpp b13269 + model (~37 GB với IQ4_XS)
+bash scripts/download.sh              # llama.cpp b13718 + model (~37 GB với IQ4_XS)
 bash scripts/run.sh                   # Linux
 ```
 
@@ -139,7 +142,7 @@ Mọi khoá nằm trong [config.example.env](config.example.env). Hay chỉnh nh
 
 | Khoá | Ý nghĩa |
 |---|---|
-| `MODEL` | `atomicchat` (mặc định) hoặc `bartowski`, xem [Chọn model](#chọn-model) |
+| `MODEL` | `atomicchat` (mặc định), `bartowski` hoặc `museglimmer`, xem [Chọn model](#chọn-model) |
 | `QUANT` | IQ2_XXS … Q8_0 (danh sách theo từng model trong file mẫu); mặc định IQ4_XS |
 | `LORA` | 1 = nạp Repair LoRA (mặc định), chỉ với `MODEL=atomicchat` |
 | `CTX`, `KV_TYPE` | context và kiểu KV cache (q8_0, q4_0, f16) |

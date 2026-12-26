@@ -2,13 +2,14 @@
 # Quy tắc đọc config phải giống hệt scripts/run.ps1 (tests/test_config.py kiểm tra điều này).
 
 Q4_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LLAMA_TAG="b13269"
+LLAMA_TAG="b13718"
 
 # hf_source MODEL: in "repo revision" trên Hugging Face. Revision cố định, mã băm từng file ở scripts/models.tsv.
 hf_source() {
     case "$1" in
         atomicchat) echo "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF dbc6fe05b1d4f517c2a7f166f092b7ff91c844fd" ;;
         bartowski) echo "bartowski/OpenUncensored_Qwen4-35B-A3B-Uncensored-GGUF e5f9144f581c49e996fcd679039991ca77d894e1" ;;
+        museglimmer) echo "AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF e7a89419e5ef0e888720dd2eca9c7e76fdbfb9a2" ;;
         *) return 1 ;;
     esac
 }
@@ -76,7 +77,7 @@ load_config() {
     if [ -n "$CFG_THREADS" ]; then _need_int CFG_THREADS THREADS; fi
     case "$CFG_KV_TYPE" in f16|bf16|q8_0|q5_1|q5_0|q4_1|q4_0|iq4_nl) ;; *) die "KV_TYPE lạ: $CFG_KV_TYPE" ;; esac
     case "$CFG_LOAD_MODE" in none|mmap|mlock|mmap+mlock|dio) ;; *) die "LOAD_MODE lạ: $CFG_LOAD_MODE" ;; esac
-    hf_source "$CFG_MODEL" >/dev/null || die "MODEL lạ: $CFG_MODEL (atomicchat | bartowski)"
+    hf_source "$CFG_MODEL" >/dev/null || die "MODEL lạ: $CFG_MODEL (atomicchat | bartowski | museglimmer)"
     need_quant "$CFG_QUANT"
     if [ "$CFG_LORA" = 1 ]; then
         model_file lora >/dev/null || die "LORA=1 nhưng MODEL=$CFG_MODEL không có LoRA kèm theo (đặt LORA=0)"

@@ -1,18 +1,18 @@
-# Bản build llama.cpp đã kiểm: b13269 (commit 467be7e230bcba3ba9464fd6b3e594b3c6ed1beb), chỉ x64.
+# Bản build llama.cpp đã kiểm: b13718 (commit 5595b906da7fe0e9b60bdfa70ad657db6ca9e230), chỉ x64.
 # Mã băm lấy từ trường digest của GitHub release.
 # Dòng "docker": gói Debian trixie (khớp image python:3.13-slim-trixie) mà docker/Dockerfile cần;
 # file là đường dẫn dưới https://deb.debian.org/debian, mã băm lấy từ chỉ mục Packages của trixie.
 # os	backend	file	size_bytes	sha256
-linux	cuda-13.5	llama-b13269-bin-ubuntu-cuda-13.5-x64.tar.gz	247255688	c28e12ccb2ba29a8f797a269fde6b51bf411c561245f4f285fa4869b58301e36
-linux	cuda-13.5	cudart-llama-b13269-bin-ubuntu-cuda-13.5-x64.tar.gz	444078803	27e8e8ee94e6d39e2b26dfcfe43838c6094b74b52f92b144870d35cc40f5e5a6
-linux	cuda-12.8	llama-b13269-bin-ubuntu-cuda-12.8-x64.tar.gz	253495183	ae51d5135440cf6f2030bb29013586048ae3d5b62f188456bdbfaa243b8af486
-linux	cuda-12.8	cudart-llama-b13269-bin-ubuntu-cuda-12.8-x64.tar.gz	594379620	089520ae3a1c8b49987f1d00cda51dfbafdf367b499212a474efb080c4ecccdd
-linux	vulkan	llama-b13269-bin-ubuntu-vulkan-x64.tar.gz	28712795	465c994ed7210f3ed7ab4d79e7469e60dca1adb2bb48bbdb3cc7605629699ebc
-linux	cpu	llama-b13269-bin-ubuntu-x64.tar.gz	24235618	b959b714177c61bd86e0bb227c930513e592ca2d27b84b35dbc81bf879e02bd4
-windows	cuda-13.5	llama-b13269-bin-win-cuda-13.5-x64.zip	249168114	7a5ccd3a7567f2d49ba5d9bc312e6a170e07185bf3ca5afd9001f863e8471772
+linux	cuda-13.5	llama-b13718-bin-ubuntu-cuda-13.5-x64.tar.gz	227636349	1bb9605c179a7833c8fb1ae0904bb828df5b2dfb22ac2fd86b1d70c9d63367de
+linux	cuda-13.5	cudart-llama-b13718-bin-ubuntu-cuda-13.5-x64.tar.gz	444080217	b4116fd7b0a5151d05fb69cc70f4441e0ac271b7ec724361a911580c2046c0bd
+linux	cuda-12.8	llama-b13718-bin-ubuntu-cuda-12.8-x64.tar.gz	244412626	6b957dfd604038f21d3173ef71cf99f723b7f87168b056dab8a62518e65ee7f7
+linux	cuda-12.8	cudart-llama-b13718-bin-ubuntu-cuda-12.8-x64.tar.gz	594379728	b6ed884abfb3e0633dfce4ee9fe3c7ec37faa0664b7b5277a007f95b971b7c95
+linux	vulkan	llama-b13718-bin-ubuntu-vulkan-x64.tar.gz	29525458	9ca5934106f32a8ddaf6d73553c91fae6402bb880bc48e373e087f0de7037a81
+linux	cpu	llama-b13718-bin-ubuntu-x64.tar.gz	24831735	0aeb71e7a2227da4e52ce64b9af50a5eb7d232730f846cd3d586392cbd50e0ff
+windows	cuda-13.5	llama-b13718-bin-win-cuda-13.5-x64.zip	229816891	c82712c64e9c43b500985209d66b53414360cecfc157a5c15eabd0a692b8bc48
 windows	cuda-13.5	cudart-llama-bin-win-cuda-13.5-x64.zip	426314199	c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba
-windows	cuda-12.4	llama-b13269-bin-win-cuda-12.4-x64.zip	410465320	ed10ef113d381b33a4aa66efdfacf762e43c47030b986d100893683ac771887b
+windows	cuda-12.4	llama-b13718-bin-win-cuda-12.4-x64.zip	392403381	bef620e2868ccc8826c800d74545df261291cd049a501afc9ce07708d61ca49e
 windows	cuda-12.4	cudart-llama-bin-win-cuda-12.4-x64.zip	391443627	8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6
-windows	vulkan	llama-b13269-bin-win-vulkan-x64.zip	30464111	54d8616d3d0578d1244d015a2a8c3402da8acff10c6e5be25f439ba4f4ff48d9
-windows	cpu	llama-b13269-bin-win-cpu-x64.zip	27236400	a3e2427a5b3ad338328836e5a1567b3b93a0ac03a80551a3dc129255c45e5a8a
+windows	vulkan	llama-b13718-bin-win-vulkan-x64.zip	31191918	5d23e70dfc05201518b05ec7d5b3f475c8a068febf9faf86e79d6d717597f5af
+windows	cpu	llama-b13718-bin-win-cpu-x64.zip	27791604	ca89c205048e38ec40f2408b8b9d1b5092db20c12e1ad4c71596c2c6f96a5c78
 docker	debian-trixie	pool/main/g/gcc-14/libgomp1_14.2.0-19_amd64.deb	137148	72b7a1a33c48f3195efeb044111b34ae684b1e640bb6495c832443b798601cd5

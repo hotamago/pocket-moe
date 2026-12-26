@@ -47,6 +47,16 @@ DEFAULT_CMD = [
 ATOMICCHAT = "MODEL=atomicchat\nQUANT=IQ4_XS\nLORA=1\n"
 BARTOWSKI = "MODEL=bartowski\nQUANT=IQ4_XS\nLORA=0\n"
 ATOMICCHAT_CMD = DEFAULT_CMD
+MUSEGLIMMER = "MODEL=museglimmer\nQUANT=IQ3_S_RCO\nLORA=0\nMTP_N_MAX=0\n"
+MUSEGLIMMER_CMD = [
+    f"bin/llama-server{EXE}",
+    "-m", "models/Muse-Glimmer-1.5-30B-Uncensored-RCO-10650M-IQ3_S_RCO.gguf",
+    "--mmproj", "models/mmproj-Muse-Glimmer-1.5-30B-Uncensored-F16.gguf",
+    "--host", "127.0.0.1", "--port", "8081", "--alias", "qwen4-35b-a3b", "-np", "1", "-c", "96000",
+    "-fa", "on", "--jinja", "-ngl", "99", "--n-cpu-moe", "32",
+    "--load-mode", "none", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU", "-ctk", "q8_0", "-ctv", "q8_0",
+    "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0",
+]
 
 OVERRIDES = (
     "# chú thích\r\n"
@@ -86,6 +96,7 @@ BAD_CONFIGS = {
     "QUANT=IQ3_XXS\n": "IQ3_XXS",                    # quant chỉ bartowski có
     "MODEL=bartowski\nQUANT=IQ3_S\nLORA=0\n": "IQ3_S",
     "MODEL=bartowski\nQUANT=IQ4_XS\nLORA=1\n": "LORA",   # bartowski không có LoRA kèm
+    "MODEL=museglimmer\nQUANT=IQ4_XS\n": "IQ4_XS",       # museglimmer chỉ có IQ3_S_RCO
     "KV_TYPE=q3\n": "q3",
     "THREADS=x\n": "THREADS",
     "this is not a pair\n": "KEY=VALUE",
@@ -137,6 +148,11 @@ class ConfigBash(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), ATOMICCHAT_CMD)
 
+    def test_museglimmer_model(self):
+        r = self.cmd(MUSEGLIMMER)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), MUSEGLIMMER_CMD)
+
     def test_overrides_comments_quotes_crlf_last_wins(self):
         r = self.cmd(OVERRIDES)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -167,7 +183,8 @@ class ConfigPowerShellMatchesBash(unittest.TestCase):
             os.remove(path)
 
     def test_same_commands_as_bash(self):
-        for text, expected in (("", DEFAULT_CMD), (ATOMICCHAT, ATOMICCHAT_CMD), (OVERRIDES, OVERRIDES_CMD)):
+        for text, expected in (("", DEFAULT_CMD), (ATOMICCHAT, ATOMICCHAT_CMD), (MUSEGLIMMER, MUSEGLIMMER_CMD),
+                               (OVERRIDES, OVERRIDES_CMD)):
             with self.subTest(text=text[:20]):
                 r = self.cmd(text)
                 self.assertEqual(r.returncode, 0, r.stderr)
@@ -300,13 +317,23 @@ class DownloadPlan(unittest.TestCase):
             "models/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q8_0/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q8_0-00001-of-00002.gguf",
             "models/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q8_0/OpenUncensored_Qwen4-35B-A3B-Uncensored-Q8_0-00002-of-00002.gguf"])
 
+    def test_museglimmer_paths(self):
+        r = self.plan("--models-only", cfg=MUSEGLIMMER)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.fetched(r), [
+            "models/Muse-Glimmer-1.5-30B-Uncensored-RCO-10650M-IQ3_S_RCO.gguf",
+            "models/mmproj-Muse-Glimmer-1.5-30B-Uncensored-F16.gguf"])
+        r = self.plan("--models-only", "--quant", "IQ4_XS", cfg=MUSEGLIMMER)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("IQ4_XS", r.stderr)
+
     def test_download_source_matches_models_table(self):
         """URL tải dùng đúng repo + revision ghi ở đầu scripts/models.tsv."""
         with open(os.path.join(ROOT, "scripts", "models.tsv"), encoding="utf-8") as f:
             src = dict((m, (repo, rev)) for m, repo, rev in re.findall(
                 r"^#\s+(\w+)\s+= (\S+) @ ([0-9a-f]{40})", f.read(), re.M))
-        self.assertEqual(sorted(src), ["atomicchat", "bartowski"])
-        for model, cfg in (("atomicchat", ""), ("bartowski", BARTOWSKI)):
+        self.assertEqual(sorted(src), ["atomicchat", "bartowski", "museglimmer"])
+        for model, cfg in (("atomicchat", ""), ("bartowski", BARTOWSKI), ("museglimmer", MUSEGLIMMER)):
             with self.subTest(model=model):
                 r = self.plan("--models-only", cfg=cfg)
                 urls = [line.split()[1] for line in r.stdout.splitlines() if line.startswith("fetch ")]
@@ -320,7 +347,7 @@ class DataTables(unittest.TestCase):
             return [line.rstrip("\n").split("\t") for line in f if not line.startswith("#")]
 
     def test_models_table(self):
-        quants, sha_of = {"atomicchat": {}, "bartowski": {}}, {}
+        quants, sha_of = {"atomicchat": {}, "bartowski": {}, "museglimmer": {}}, {}
         for model, kind, file, size, sha in self.rows("models.tsv"):
             self.assertRegex(sha, r"^[0-9a-f]{64}$")
             self.assertTrue(size.isdigit())
@@ -336,6 +363,8 @@ class DataTables(unittest.TestCase):
             self.assertEqual(len(files), 2, kind)
             self.assertTrue(files[0].endswith("-00001-of-00002.gguf"), files[0])
             self.assertTrue(files[1].endswith("-00002-of-00002.gguf"), files[1])
+        for kind, files in quants["museglimmer"].items():
+            self.assertEqual(files, [f"Muse-Glimmer-1.5-30B-Uncensored-RCO-10650M-{kind}.gguf"], kind)
         with open(os.path.join(ROOT, "config.example.env"), encoding="utf-8") as f:
             text = f.read()
         for model, kinds in quants.items():

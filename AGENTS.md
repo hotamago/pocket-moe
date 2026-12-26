@@ -13,6 +13,10 @@ Model `benthecarman` (benthecarman/Qwen4-35B-A3B-uncensored-GGUF v2) là mặc �
 theo yêu cầu tiếng Việt nhiều bước kém hơn khi dùng thật. Số đo của nó còn giữ trong các mục "Máy tham chiếu: benthecarman và
 bartowski" và "So hai model" để so.
 
+`MODEL=museglimmer` (AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF, dense 28B, `QUANT=IQ3_S_RCO`) chạy như profile thứ ba:
+`config.museglimmer.env` + `--model museglimmer`. Dense nên không dùng `--n-cpu-moe` / `--moe-cache-mib`; chia GPU/CPU bằng
+`GPU_LAYERS`. Ảnh cần llama.cpp từ bản có vision Muse-Glimmer 1.5 (18/12/2026), nên repo ghim `b13718` (26/12).
+
 Số đo có trên hai máy, cùng ngày 15/12/2026:
 
 - **Máy tham chiếu (Windows)**: RTX 4070 SUPER 12 GB qua PCIe 4 x16, i5-14600K (14 nhân / 20 luồng),
@@ -36,6 +40,7 @@ trước khi hứa hẹn tốc độ.
 | `tools/bench.py` | các phép đo trong tài liệu này dùng bản tiền thân của nó | **đã chạy** (mục "Máy chủ Linux") |
 | `tools/evals.py` | chưa chạy | **đã chạy** (mục "So hai model" và "KV cache q4_0 hay q8_0") |
 | `MODEL=bartowski` | **đã chạy** bằng `tools/bench.py`, chưa thử ảnh, chưa chấm chất lượng | chưa chạy |
+| `MODEL=museglimmer` | chưa chạy | **đã chạy** trên máy Ubuntu 26.04 + 4070 SUPER (mục "Muse-Glimmer 1.5 30B") |
 
 Các điểm cần để ý trên Linux: `LD_LIBRARY_PATH` (run.sh đã thêm `bin/`), `wait -n` cần bash >= 4.3,
 `curl` và `sha256sum` phải có (image Docker không cần curl).
@@ -45,7 +50,7 @@ Các điểm cần để ý trên Linux: `LD_LIBRARY_PATH` (run.sh đã thêm `b
 | Đường dẫn | Vai trò |
 |---|---|
 | `config.example.env` | mọi khoá cấu hình kèm giải thích; là giá trị mặc định. Chép thành `config.env` (gitignore) để sửa |
-| `scripts/download.sh` | tải llama.cpp `b13269` + model theo config, kiểm SHA-256, cài vào `bin/`; `--docker` thêm gói cho image; có `aria2c` thì tải song song |
+| `scripts/download.sh` | tải llama.cpp `b13718` + model theo config, kiểm SHA-256, cài vào `bin/`; `--docker` thêm gói cho image; có `aria2c` thì tải song song |
 | `scripts/models.tsv`, `scripts/llama-assets.tsv` | danh sách file theo model / quant, kích thước, SHA-256 (nguồn duy nhất cho mọi script). Repo và revision của từng `MODEL`: hàm `hf_source` trong `scripts/common.sh` |
 | `scripts/run.sh` / `scripts/run.ps1` | chạy llama-server (+ proxy). Hai bản phải dựng lệnh giống hệt nhau |
 | `scripts/common.sh` | hàm đọc config dùng chung cho bash |
@@ -275,6 +280,27 @@ từng câu; lượt đó chạy server 4 slot song song, lượt benthecarman 1
 - Chạy lâu, RAM của tiến trình cao hơn lúc đo: sau lượt thử có prompt 120K là ~31 GiB. Sau khi khởi động lại và trả lời ~25 câu
   là ~27 GiB: 13,7 GiB expert ghim (RssShmem), 7,4 GiB trang của file model trong cache đĩa (RssFile, hệ điều hành lấy lại được),
   5,9 GiB bộ nhớ riêng (RssAnon).
+
+## Muse-Glimmer 1.5 30B (dense, profile museglimmer)
+
+AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF, `QUANT=IQ3_S_RCO` (10,65 GB), dense 28B (không MoE), 52 block, ctx gốc 1M,
+GQA 32/2 head, SWA 2048 ở 3/4 số tầng nên KV nhỏ. Edit uncensored đã nằm trong file: `LORA=0`. Không có MTP: `MTP_N_MAX=0`.
+mmproj 3,85 GB để trên CPU (`MMPROJ_OFFLOAD=0`) vì không vừa VRAM cùng model.
+
+Đo 26/12/2026 bằng `tools/bench.py` trên máy Ubuntu 26.04 + RTX 4070 SUPER 12 GB (PCIe 4 x16), llama.cpp `b13718`,
+ctx 131072, KV q8_0, 4 prompt × 500 token:
+
+| Tầng trên GPU | tok/s | Prefill | VRAM đỉnh | RAM trống thấp nhất |
+|---|---|---|---|---|
+| 48 | 19,8 | 1361 tok/s | 11 187 MiB | 16,1 GB |
+| 50 | 24,5 | 1427 tok/s | 11 464 MiB | 16,4 GB |
+| **52 (cả model)** | **32,2** | **1497 tok/s** | **11 686 MiB** | **16,8 GB** |
+
+- 131k context vừa ở cả 52 tầng (VRAM còn ~600 MiB), không cần hạ 96k.
+- Draft dflash2 (1,57 GB Q4_0) không vừa VRAM cùng model ở 12 GB; chưa đo.
+- Sampling theo GGUF: `TOP_K=64`, `TOP_P=0.95`, `TEMP=1.0`.
+- llama.cpp phải từ bản có vision Muse-Glimmer 1.5 (commit b4db4ebf88, 18/12/2026); `b13269` (14/12) báo
+  "unknown projector type: muse-glimmer-1.5". Repo ghim `b13718` (26/12).
 
 ## KV cache q4_0 hay q8_0
 
