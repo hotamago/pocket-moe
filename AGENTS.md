@@ -40,7 +40,8 @@ trước khi hứa hẹn tốc độ.
 | `tools/bench.py` | các phép đo trong tài liệu này dùng bản tiền thân của nó | **đã chạy** (mục "Máy chủ Linux") |
 | `tools/evals.py` | chưa chạy | **đã chạy** (mục "So hai model" và "KV cache q4_0 hay q8_0") |
 | `MODEL=bartowski` | **đã chạy** bằng `tools/bench.py`, chưa thử ảnh, chưa chấm chất lượng | chưa chạy |
-| `MODEL=museglimmer` | chưa chạy | **đã chạy** trên máy Ubuntu 26.04 + 4070 SUPER (mục "Muse-Glimmer 1.5 30B") |
+|`MODEL=museglimmer`|chưa chạy|**đã chạy** trên máy Ubuntu 26.04 + 4070 SUPER (mục "Muse-Glimmer 1.5 30B")|
+|`MMPROJ_QUANT` + `IMAGE_MAX_TOKENS`/`IMAGE_MIN_TOKENS`|chưa chạy|**đã chạy**: quantize mmproj Q4_1/Q5_1/Q8_0, ảnh 4K, Qwen 4096 token (mục "Ảnh: mmproj trên CPU rất chậm")|
 
 Các điểm cần để ý trên Linux: `LD_LIBRARY_PATH` (run.sh đã thêm `bin/`), `wait -n` cần bash >= 4.3,
 `curl` và `sha256sum` phải có (image Docker không cần curl).
@@ -59,6 +60,7 @@ Các điểm cần để ý trên Linux: `LD_LIBRARY_PATH` (run.sh đã thêm `b
 | `tools/bench.py` | đo tốc độ / bộ nhớ một cấu hình, có ngắt an toàn khi RAM xuống thấp |
 | `tools/evals.py` | đo chất lượng qua API (MMLU-Pro, HumanEval+, MBPP+, ca agent gọi tool / sửa file, Codeforces, Global-MMLU tiếng Việt, ngữ cảnh dài tiếng Việt, GSM8K, Global-MMLU 8 thứ tiếng, RP-Bench, harmful_behaviors + XSTest, HarmBench), so hai cấu hình / hai model theo cặp câu |
 | `tools/gguf_sizes.py` | đọc header GGUF: dung lượng theo nhóm, expert mỗi tầng |
+| `tools/quantize_mmproj.sh` | sinh mmproj quant cục bộ (Q4_0/Q4_1/Q5_0/Q5_1/Q8_0) vào `models/mmproj-quant/`, bật bằng `MMPROJ_QUANT` |
 | `tests/` | `python3 -m unittest discover -s tests` (không cần GPU / model / mạng) |
 
 Sửa cách dựng lệnh thì sửa **cả** `scripts/common.sh` lẫn `scripts/run.ps1`, rồi chạy test.
@@ -285,7 +287,8 @@ từng câu; lượt đó chạy server 4 slot song song, lượt benthecarman 1
 
 AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF, `QUANT=IQ3_S_RCO` (10,65 GB), dense 28B (không MoE), 52 block, ctx gốc 1M,
 GQA 32/2 head, SWA 2048 ở 3/4 số tầng nên KV nhỏ. Edit uncensored đã nằm trong file: `LORA=0`. Không có MTP: `MTP_N_MAX=0`.
-mmproj 3,85 GB để trên CPU (`MMPROJ_OFFLOAD=0`) vì không vừa VRAM cùng model.
+mmproj F16 3,85 GB không vừa VRAM cùng model: quantize cục bộ thành Q4_1 (1,21 GB, `tools/quantize_mmproj.sh`,
+`MMPROJ_QUANT=Q4_1`) rồi để trên GPU (`MMPROJ_OFFLOAD=1`) — xem mục "Ảnh" bên dưới.
 
 Đo 26/12/2026 bằng `tools/bench.py` trên máy Ubuntu 26.04 + RTX 4070 SUPER 12 GB (PCIe 4 x16), llama.cpp `b13718`,
 ctx 131072, KV q8_0, 4 prompt × 500 token (config chạy thật dùng KV q4_0 — q8_0 không nạp nổi khi app desktop chiếm
@@ -302,6 +305,29 @@ ctx 131072, KV q8_0, 4 prompt × 500 token (config chạy thật dùng KV q4_0 �
 - Sampling theo GGUF: `TOP_K=64`, `TOP_P=0.95`, `TEMP=1.0`.
 - llama.cpp phải từ bản có vision Muse-Glimmer 1.5 (commit b4db4ebf88, 18/12/2026); `b13269` (14/12) báo
   "unknown projector type: muse-glimmer-1.5". Repo ghim `b13718` (26/12).
+
+### Ảnh: mmproj trên CPU rất chậm, quantize + đưa lên GPU
+
+Đo 26/12/2026 trên cùng máy, `IMAGE_MAX_TOKENS=4096` (model hỗ trợ tới 4096; mặc định llama.cpp chỉ 1024):
+
+| Cấu hình | Ảnh 853x1280 (~1500 token) | Ảnh 4K (~4250 token) | Text |
+|---|---|---|---|
+| mmproj F16 trên CPU, 6 luồng, 52 tầng | 89 s | ~150 s | 32 tok/s |
+| mmproj Q4_1 trên CPU, 20 luồng, 52 tầng | 50 s | ~150 s | 33 tok/s |
+| **mmproj Q4_1 trên GPU, 32 tầng** | **6,8 s** | **15 s** | **7,5 tok/s** |
+| mmproj Q4_1 trên GPU, 34 tầng | ~6 s | 14,6 s | 8,0 tok/s |
+
+- Nút cổ chai là bộ mã hoá ảnh (clip) chạy trên CPU: F16 6 luồng mất 89 s cho một ảnh. Đưa lên GPU (Q4_1) còn
+  ~2,4 s mã hoá + ~3,4 s prefill cho ảnh 1500 token.
+- Giá phải trả: bộ đệm mã hoá ảnh 4096 token tốn ~1,4 GB VRAM, nên chỉ giữ được 32-34 tầng trên GPU
+  (36 tầng: ảnh 4K hết VRAM). Text 32 -> 7,5 tok/s. Muốn text nhanh: `config.museglimmer-text.env` (mmproj CPU).
+- Chất lượng quantize: F16 / Q8_0 / Q4_1 đều đúng 6/6 câu hỏi khách quan (đọc số tiền, mã số thuế, màu ô lưới) —
+  không đo được mất mát ở mức này.
+- `llama-quantize` không hỗ trợ K-quant cho clip (Q2_K crash); dùng Q4_0/Q4_1/Q5_0/Q5_1/Q8_0.
+- Ảnh 4K (3840x2160) ra 4250 token prompt — vượt 4096 vì cộng token chữ; vẫn chạy.
+- Qwen4: mặc định llama.cpp chặn ảnh ở 2116 token, model hỗ trợ 4096; Qwen-VL cần tối thiểu 1024 token để
+  grounding đúng. Đặt `IMAGE_MAX_TOKENS=4096` + `IMAGE_MIN_TOKENS=1024`: bộ đệm mã hoá ảnh tốn thêm ~700 MiB VRAM,
+  nên config chạy thật hạ xuống 41 tầng expert ở RAM (thay vì 40); ảnh 4K (4121 token) 7,5 s, VRAM còn trống ~800 MiB.
 
 ## KV cache q4_0 hay q8_0
 

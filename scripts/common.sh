@@ -75,6 +75,9 @@ load_config() {
     for k in CTX CPU_MOE_LAYERS MOE_CACHE_MIB GPU_LAYERS MTP_N_MAX PARALLEL PORT INTERNAL_PORT; do _need_int "CFG_$k" "$k"; done
     for k in LORA MMPROJ MMPROJ_OFFLOAD PROXY; do _need_bool "CFG_$k" "$k"; done
     if [ -n "$CFG_THREADS" ]; then _need_int CFG_THREADS THREADS; fi
+    if [ -n "$CFG_IMAGE_MAX_TOKENS" ]; then _need_int CFG_IMAGE_MAX_TOKENS IMAGE_MAX_TOKENS; fi
+    if [ -n "$CFG_IMAGE_MIN_TOKENS" ]; then _need_int CFG_IMAGE_MIN_TOKENS IMAGE_MIN_TOKENS; fi
+    case "$CFG_MMPROJ_QUANT" in ""|Q4_0|Q4_1|Q5_0|Q5_1|Q8_0) ;; *) die "MMPROJ_QUANT lạ: $CFG_MMPROJ_QUANT (Q4_0|Q4_1|Q5_0|Q5_1|Q8_0 hoặc để trống)" ;; esac
     case "$CFG_KV_TYPE" in f16|bf16|q8_0|q5_1|q5_0|q4_1|q4_0|iq4_nl) ;; *) die "KV_TYPE lạ: $CFG_KV_TYPE" ;; esac
     case "$CFG_LOAD_MODE" in none|mmap|mlock|mmap+mlock|dio) ;; *) die "LOAD_MODE lạ: $CFG_LOAD_MODE" ;; esac
     hf_source "$CFG_MODEL" >/dev/null || die "MODEL lạ: $CFG_MODEL (atomicchat | bartowski | museglimmer)"
@@ -110,8 +113,12 @@ build_server_args() {
     if [ "$CFG_PROXY" = 1 ]; then host=127.0.0.1; port="$CFG_INTERNAL_PORT"; else host="$CFG_HOST"; port="$CFG_PORT"; fi
     SERVER_ARGS=(-m "$(join_path "$CFG_MODELS_DIR" "$(model_file "$CFG_QUANT")")")
     if [ "$CFG_MMPROJ" = 1 ]; then
-        SERVER_ARGS+=(--mmproj "$(join_path "$CFG_MODELS_DIR" "$(model_file mmproj)")")
+        local mf; mf="$(model_file mmproj)"
+        if [ -n "$CFG_MMPROJ_QUANT" ]; then mf="mmproj-quant/${mf%.gguf}-$CFG_MMPROJ_QUANT.gguf"; fi
+        SERVER_ARGS+=(--mmproj "$(join_path "$CFG_MODELS_DIR" "$mf")")
         if [ "$CFG_MMPROJ_OFFLOAD" = 0 ]; then SERVER_ARGS+=(--no-mmproj-offload); fi
+        if [ -n "$CFG_IMAGE_MAX_TOKENS" ]; then SERVER_ARGS+=(--image-max-tokens "$CFG_IMAGE_MAX_TOKENS"); fi
+        if [ -n "$CFG_IMAGE_MIN_TOKENS" ]; then SERVER_ARGS+=(--image-min-tokens "$CFG_IMAGE_MIN_TOKENS"); fi
     fi
     if [ "$CFG_LORA" = 1 ]; then SERVER_ARGS+=(--lora "$(join_path "$CFG_MODELS_DIR" "$(model_file lora)")"); fi
     SERVER_ARGS+=(--host "$host" --port "$port" --alias "$CFG_ALIAS" -np "$CFG_PARALLEL" -c "$CFG_CTX"

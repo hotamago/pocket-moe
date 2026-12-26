@@ -58,6 +58,19 @@ MUSEGLIMMER_CMD = [
     "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0",
 ]
 
+IMAGE_CFG = "IMAGE_MAX_TOKENS=4096\nIMAGE_MIN_TOKENS=1024\nMMPROJ_QUANT=Q4_1\n"
+IMAGE_CMD = [
+    f"bin/llama-server{EXE}",
+    "-m", "models/Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf",
+    "--mmproj", "models/mmproj-quant/mmproj-Qwen4-35B-A3B-F16-Q4_1.gguf",
+    "--image-max-tokens", "4096", "--image-min-tokens", "1024",
+    "--lora", "models/Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf",
+    "--host", "127.0.0.1", "--port", "8081", "--alias", "qwen4-35b-a3b", "-np", "1", "-c", "96000",
+    "-fa", "on", "--jinja", "-ngl", "99", "--n-cpu-moe", "32",
+    "--load-mode", "none", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU", "-ctk", "q8_0", "-ctv", "q8_0",
+    "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0",
+    "--spec-type", "draft-mtp", "--spec-draft-n-max", "1",
+]
 OVERRIDES = (
     "# chú thích\r\n"
     "  CTX=64000   # chú thích sau giá trị\r\n"
@@ -98,6 +111,8 @@ BAD_CONFIGS = {
     "MODEL=bartowski\nQUANT=IQ4_XS\nLORA=1\n": "LORA",   # bartowski không có LoRA kèm
     "MODEL=museglimmer\nQUANT=IQ4_XS\n": "IQ4_XS",       # museglimmer chỉ có IQ3_S_RCO
     "KV_TYPE=q3\n": "q3",
+    "MMPROJ_QUANT=Q2_K\n": "MMPROJ_QUANT",               # K-quant không dùng được cho clip
+    "IMAGE_MAX_TOKENS=abc\n": "IMAGE_MAX_TOKENS",
     "THREADS=x\n": "THREADS",
     "this is not a pair\n": "KEY=VALUE",
 }
@@ -158,6 +173,11 @@ class ConfigBash(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), OVERRIDES_CMD)
 
+    def test_image_tokens_and_mmproj_quant(self):
+        r = self.cmd(IMAGE_CFG)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), IMAGE_CMD)
+
     def test_cli_extra_args_appended(self):
         r = self.cmd("", "--", "--seed", "7")
         self.assertEqual(r.stdout.splitlines(), DEFAULT_CMD + ["--seed", "7"])
@@ -184,7 +204,7 @@ class ConfigPowerShellMatchesBash(unittest.TestCase):
 
     def test_same_commands_as_bash(self):
         for text, expected in (("", DEFAULT_CMD), (ATOMICCHAT, ATOMICCHAT_CMD), (MUSEGLIMMER, MUSEGLIMMER_CMD),
-                               (OVERRIDES, OVERRIDES_CMD)):
+                               (OVERRIDES, OVERRIDES_CMD), (IMAGE_CFG, IMAGE_CMD)):
             with self.subTest(text=text[:20]):
                 r = self.cmd(text)
                 self.assertEqual(r.returncode, 0, r.stderr)

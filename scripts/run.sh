@@ -33,7 +33,11 @@ cd "$Q4_ROOT"
 [ -x "$BIN" ] || [ -f "$BIN" ] || die "thiếu $BIN — chạy: bash scripts/download.sh"
 for i in "${!SERVER_ARGS[@]}"; do
     case "${SERVER_ARGS[$i]}" in -m|--mmproj|--lora)
-        f="${SERVER_ARGS[$((i + 1))]}"; [ -f "$f" ] || die "thiếu $f — chạy: bash scripts/download.sh" ;;
+        f="${SERVER_ARGS[$((i + 1))]}"
+        if [ ! -f "$f" ]; then
+            case "$f" in */mmproj-quant/*) die "thiếu $f — chạy: bash tools/quantize_mmproj.sh $CFG_MMPROJ_QUANT" ;; esac
+            die "thiếu $f — chạy: bash scripts/download.sh"
+        fi ;;
     esac
 done
 if [ "$CFG_PROXY" = 1 ]; then ports="$CFG_PORT $CFG_INTERNAL_PORT"; else ports="$CFG_PORT"; fi

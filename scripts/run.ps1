@@ -81,6 +81,10 @@ foreach ($k in "LORA", "MMPROJ", "MMPROJ_OFFLOAD", "PROXY") {
     if ($C[$k] -notmatch '^[01]$') { Stop-WithError "$k phải là 0 hoặc 1, đang là '$($C[$k])'" }
 }
 if ($C.THREADS -ne "" -and $C.THREADS -notmatch '^[0-9]+$') { Stop-WithError "THREADS phải là số nguyên không âm, đang là '$($C.THREADS)'" }
+foreach ($k in "IMAGE_MAX_TOKENS", "IMAGE_MIN_TOKENS") {
+    if ($C[$k] -ne "" -and $C[$k] -notmatch '^[0-9]+$') { Stop-WithError "$k phải là số nguyên không âm, đang là '$($C[$k])'" }
+}
+if (@("", "Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0") -cnotcontains $C.MMPROJ_QUANT) { Stop-WithError "MMPROJ_QUANT lạ: $($C.MMPROJ_QUANT) (Q4_0|Q4_1|Q5_0|Q5_1|Q8_0 hoặc để trống)" }
 if (@("f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl") -cnotcontains $C.KV_TYPE) { Stop-WithError "KV_TYPE lạ: $($C.KV_TYPE)" }
 if (@("none", "mmap", "mlock", "mmap+mlock", "dio") -cnotcontains $C.LOAD_MODE) { Stop-WithError "LOAD_MODE lạ: $($C.LOAD_MODE)" }
 if (@("atomicchat", "bartowski", "museglimmer") -cnotcontains $C.MODEL) { Stop-WithError "MODEL lạ: $($C.MODEL) (atomicchat | bartowski | museglimmer)" }
@@ -92,8 +96,14 @@ if ($C.PROXY -eq "1") { $SrvHost = "127.0.0.1"; $SrvPort = $C.INTERNAL_PORT } el
 $A = New-Object System.Collections.Generic.List[string]
 $A.AddRange([string[]]@("-m", (Join-ConfigPath $C.MODELS_DIR (Get-ModelFile $C.QUANT))))
 if ($C.MMPROJ -eq "1") {
-    $A.AddRange([string[]]@("--mmproj", (Join-ConfigPath $C.MODELS_DIR (Get-ModelFile "mmproj"))))
+    $Mf = Get-ModelFile "mmproj"
+    if ($C.MMPROJ_QUANT -ne "") {
+        $Mf = "mmproj-quant/" + ($Mf -replace '\.gguf$', '') + "-" + $C.MMPROJ_QUANT + ".gguf"
+    }
+    $A.AddRange([string[]]@("--mmproj", (Join-ConfigPath $C.MODELS_DIR $Mf)))
     if ($C.MMPROJ_OFFLOAD -eq "0") { $A.Add("--no-mmproj-offload") }
+    if ($C.IMAGE_MAX_TOKENS -ne "") { $A.AddRange([string[]]@("--image-max-tokens", $C.IMAGE_MAX_TOKENS)) }
+    if ($C.IMAGE_MIN_TOKENS -ne "") { $A.AddRange([string[]]@("--image-min-tokens", $C.IMAGE_MIN_TOKENS)) }
 }
 if ($C.LORA -eq "1") { $A.AddRange([string[]]@("--lora", (Join-ConfigPath $C.MODELS_DIR (Get-ModelFile "lora")))) }
 $A.AddRange([string[]]@("--host", $SrvHost, "--port", $SrvPort, "--alias", $C.ALIAS, "-np", $C.PARALLEL, "-c", $C.CTX,
@@ -115,6 +125,9 @@ Set-Location -LiteralPath $Root
 if (-not (Test-Path -LiteralPath $Bin)) { Stop-WithError "thiếu $Bin - chạy: bash scripts/download.sh (Git Bash)" }
 for ($i = 0; $i -lt $A.Count - 1; $i++) {
     if (@("-m", "--mmproj", "--lora") -contains $A[$i] -and -not (Test-Path -LiteralPath $A[$i + 1])) {
+        if ($A[$i + 1] -like "*/mmproj-quant/*") {
+            Stop-WithError "thiếu $($A[$i + 1]) - chạy: bash tools/quantize_mmproj.sh $($C.MMPROJ_QUANT) (Git Bash)"
+        }
         Stop-WithError "thiếu $($A[$i + 1]) - chạy: bash scripts/download.sh (Git Bash)"
     }
 }
