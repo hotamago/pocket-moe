@@ -14,6 +14,14 @@ hf_source() {
     esac
 }
 
+# default_alias MODEL: tên model mặc định trả về ở /v1/models khi ALIAS để trống
+default_alias() {
+    case "$1" in
+        museglimmer) echo "muse-glimmer-1.5-30b" ;;
+        *) echo "qwen4-35b-a3b" ;;
+    esac
+}
+
 die() { echo "[LỖI] $*" >&2; exit 1; }
 
 q4_os() {
@@ -87,6 +95,7 @@ load_config() {
     case "$CFG_KV_TYPE" in f16|bf16|q8_0|q5_1|q5_0|q4_1|q4_0|iq4_nl) ;; *) die "KV_TYPE lạ: $CFG_KV_TYPE" ;; esac
     case "$CFG_LOAD_MODE" in none|mmap|mlock|mmap+mlock|dio) ;; *) die "LOAD_MODE lạ: $CFG_LOAD_MODE" ;; esac
     hf_source "$CFG_MODEL" >/dev/null || die "MODEL lạ: $CFG_MODEL (atomicchat | bartowski | museglimmer)"
+    if [ -z "$CFG_ALIAS" ]; then CFG_ALIAS="$(default_alias "$CFG_MODEL")"; fi
     need_quant "$CFG_QUANT"
     if [ "$CFG_LORA" = 1 ]; then
         model_file lora >/dev/null || die "LORA=1 nhưng MODEL=$CFG_MODEL không có LoRA kèm theo (đặt LORA=0)"

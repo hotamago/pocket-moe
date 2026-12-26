@@ -90,6 +90,7 @@ if (@("", "Q4_0", "Q4_1", "Q5_0", "Q5_1", "Q8_0") -cnotcontains $C.MMPROJ_QUANT)
 if (@("f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl") -cnotcontains $C.KV_TYPE) { Stop-WithError "KV_TYPE lạ: $($C.KV_TYPE)" }
 if (@("none", "mmap", "mlock", "mmap+mlock", "dio") -cnotcontains $C.LOAD_MODE) { Stop-WithError "LOAD_MODE lạ: $($C.LOAD_MODE)" }
 if (@("atomicchat", "bartowski", "museglimmer") -cnotcontains $C.MODEL) { Stop-WithError "MODEL lạ: $($C.MODEL) (atomicchat | bartowski | museglimmer)" }
+if ($C.ALIAS -eq "") { $C.ALIAS = if ($C.MODEL -ceq "museglimmer") { "muse-glimmer-1.5-30b" } else { "qwen4-35b-a3b" } }
 if (-not (Get-ModelFile $C.QUANT)) { Stop-WithError "QUANT lạ: $($C.QUANT) (MODEL=$($C.MODEL) không có quant này, xem scripts/models.tsv)" }
 if ($C.LORA -eq "1" -and -not (Get-ModelFile "lora")) { Stop-WithError "LORA=1 nhưng MODEL=$($C.MODEL) không có LoRA kèm theo (đặt LORA=0)" }
 if ($C.DFLASH -eq "1") {
@@ -187,7 +188,7 @@ function Start-Child([string]$Exe, [string[]]$ArgList, [hashtable]$Env) {
     return [System.Diagnostics.Process]::Start($psi)
 }
 
-Write-Host "=== Qwen4-35B-A3B-Uncensored ($($C.MODEL) $($C.QUANT)) | config: $ConfigFile" -ForegroundColor Cyan
+Write-Host "=== $($C.ALIAS) ($($C.MODEL) $($C.QUANT)) | config: $ConfigFile" -ForegroundColor Cyan
 Write-Host "    llama-server 127.0.0.1:$SrvPort  alias=$($C.ALIAS)  ctx=$($C.CTX)  cpu-moe=$($C.CPU_MOE_LAYERS)  cache=$($C.MOE_CACHE_MIB)MiB  mtp=$($C.MTP_N_MAX)"
 if ($C.PROXY -eq "1") { Write-Host "    proxy $($C.HOST):$($C.PORT) -> 127.0.0.1:$($C.INTERNAL_PORT)" }
 

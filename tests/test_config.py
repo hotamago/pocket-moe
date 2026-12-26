@@ -52,7 +52,7 @@ MUSEGLIMMER_CMD = [
     f"bin/llama-server{EXE}",
     "-m", "models/Muse-Glimmer-1.5-30B-Uncensored-RCO-10650M-IQ3_S_RCO.gguf",
     "--mmproj", "models/mmproj-Muse-Glimmer-1.5-30B-Uncensored-F16.gguf",
-    "--host", "127.0.0.1", "--port", "8081", "--alias", "qwen4-35b-a3b", "-np", "1", "-c", "96000",
+    "--host", "127.0.0.1", "--port", "8081", "--alias", "muse-glimmer-1.5-30b", "-np", "1", "-c", "96000",
     "-fa", "on", "--jinja", "-ngl", "99", "--n-cpu-moe", "32",
     "--load-mode", "none", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU", "-ctk", "q8_0", "-ctv", "q8_0",
     "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0",
@@ -66,7 +66,7 @@ DFLASH_CMD = [
     f"bin/llama-server{EXE}",
     "-m", "models/Muse-Glimmer-1.5-30B-Uncensored-RCO-10650M-IQ3_S_RCO.gguf",
     "--mmproj", "models/mmproj-Muse-Glimmer-1.5-30B-Uncensored-F16.gguf",
-    "--host", "127.0.0.1", "--port", "8081", "--alias", "qwen4-35b-a3b", "-np", "1", "-c", "96000",
+    "--host", "127.0.0.1", "--port", "8081", "--alias", "muse-glimmer-1.5-30b", "-np", "1", "-c", "96000",
     "-fa", "on", "--jinja", "-ngl", "99", "--n-cpu-moe", "32",
     "--load-mode", "none", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU", "-ctk", "q8_0", "-ctv", "q8_0",
     "--temp", "1.0", "--top-p", "0.95", "--top-k", "20", "--min-p", "0",
@@ -190,6 +190,9 @@ class ConfigBash(unittest.TestCase):
         r = self.cmd(MUSEGLIMMER)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), MUSEGLIMMER_CMD)
+        r = self.cmd(MUSEGLIMMER + "ALIAS=custom-id\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--alias\ncustom-id\n", r.stdout.replace("\r", ""))
 
     def test_overrides_comments_quotes_crlf_last_wins(self):
         r = self.cmd(OVERRIDES)

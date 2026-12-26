@@ -38,7 +38,7 @@ thì nay mặc định là `LORA=1`.
 
 **Nhiều model trên một máy (profile):** mỗi model một file `config.<tên>.env` ở gốc repo (gitignore, như `config.env`), rồi chọn
 bằng `--model <tên>`. Không có cờ thì dùng `config.env`. Hai model dùng chung cổng nên chạy lần lượt, không chạy cùng lúc.
-Giữ `ALIAS` mặc định trong mọi profile thì client (omp) chỉ cần một mục model cho mọi profile.
+`ALIAS` mặc định tự chọn theo `MODEL` (`qwen4-35b-a3b` cho `atomicchat`/`bartowski`, `muse-glimmer-1.5-30b` cho `museglimmer`); đặt `ALIAS` rõ trong từng profile nếu muốn client (omp) dùng chung một tên cho mọi profile.
 
 ```bash
 cp config.env config.openuncensored.env && printf "MODEL=bartowski\nQUANT=IQ4_XS\nLORA=0\n" >> config.openuncensored.env
