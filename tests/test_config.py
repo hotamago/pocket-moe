@@ -77,6 +77,11 @@ DFLASH_CMD = [
     "-ngld", "0",
 ]
 
+SPEC_EXTRA_CFG = "SPEC_NGRAM=1\nEXTRA_ARGS=--verbose  -ub 1024\n"
+SPEC_EXTRA_CMD = DEFAULT_CMD[:-4] + [
+    "--spec-type", "ngram-mod,draft-mtp", "--spec-draft-n-max", "1",
+    "--verbose", "-ub", "1024",
+]
 IMAGE_CFG = "IMAGE_MAX_TOKENS=4096\nIMAGE_MIN_TOKENS=1024\nMMPROJ_QUANT=Q4_1\n"
 IMAGE_CMD = [
     f"bin/llama-server{EXE}",
@@ -209,6 +214,11 @@ class ConfigBash(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), DFLASH_CMD)
 
+    def test_spec_type_keeps_extra_args_split(self):
+        r = self.cmd(SPEC_EXTRA_CFG)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), SPEC_EXTRA_CMD)
+
     def test_cli_extra_args_appended(self):
         r = self.cmd("", "--", "--seed", "7")
         self.assertEqual(r.stdout.splitlines(), DEFAULT_CMD + ["--seed", "7"])
@@ -235,7 +245,8 @@ class ConfigPowerShellMatchesBash(unittest.TestCase):
 
     def test_same_commands_as_bash(self):
         for text, expected in (("", DEFAULT_CMD), (ATOMICCHAT, ATOMICCHAT_CMD), (MUSEGLIMMER, MUSEGLIMMER_CMD),
-                               (OVERRIDES, OVERRIDES_CMD), (IMAGE_CFG, IMAGE_CMD), (DFLASH_CFG, DFLASH_CMD)):
+                               (OVERRIDES, OVERRIDES_CMD), (IMAGE_CFG, IMAGE_CMD), (DFLASH_CFG, DFLASH_CMD),
+                               (SPEC_EXTRA_CFG, SPEC_EXTRA_CMD)):
             with self.subTest(text=text[:20]):
                 r = self.cmd(text)
                 self.assertEqual(r.returncode, 0, r.stderr)

@@ -152,8 +152,10 @@ build_server_args() {
     if [ "$CFG_MTP_N_MAX" -gt 0 ]; then spec_types+=(draft-mtp); fi
     if [ "$CFG_DFLASH" = 1 ]; then spec_types+=(draft-dflash2); fi
     if [ "${#spec_types[@]}" -gt 0 ]; then
-        local IFS=,
-        SERVER_ARGS+=(--spec-type "${spec_types[*]}")
+        # IFS=, trong ngoặc con để không rò sang read -a của EXTRA_ARGS bên dưới
+        local spec_csv
+        spec_csv="$(IFS=,; printf '%s' "${spec_types[*]}")"
+        SERVER_ARGS+=(--spec-type "$spec_csv")
     fi
     if [ "$CFG_MTP_N_MAX" -gt 0 ]; then SERVER_ARGS+=(--spec-draft-n-max "$CFG_MTP_N_MAX"); fi
     if [ "$CFG_DFLASH" = 1 ]; then
